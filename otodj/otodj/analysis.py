@@ -11,7 +11,7 @@ import numpy as np
 
 from . import audio_io, camelot
 
-ANALYSIS_VERSION = 7
+ANALYSIS_VERSION = 8
 SR_A = 22050          # analiz örnekleme hızı
 HOP = 256             # vuruş takibi için (11.6 ms)
 HOP_FINE = 32         # faz inceltme için (1.45 ms)
@@ -73,16 +73,106 @@ def _env_at(env: np.ndarray, hop_s: float, times: np.ndarray) -> np.ndarray:
     return np.interp(pos, np.arange(len(env)), env, left=0.0, right=0.0)
 
 
-def offbeat_fix(beats: np.ndarray, env_kick: np.ndarray, hop_s: float):
+LF_HOP = 22                # bas bandı RMS zarfının adımı (SR_A'da ~1 ms)
+_EVRE_N = 200              # katlanmış profilin evre çözünürlüğü
+
+
+def _band_env(y: np.ndarray, lo: float, hi: float, win_s: float) -> np.ndarray:
+    """Bant geçiren (Butterworth 4, sıfır evreli) sinyalin RMS zarfı, ~1 ms adımla."""
+    from scipy.ndimage import uniform_filter1d
+    from scipy.signal import butter, sosfiltfilt
+    sos = butter(4, [lo, hi], btype="band", fs=SR_A, output="sos")
+    z = sosfiltfilt(sos, y.astype(np.float64))
+    p = uniform_filter1d(z * z, size=int(win_s * SR_A))
+    return np.sqrt(np.maximum(p[::LF_HOP], 0.0)).astype(np.float32)
+
+
+def lf_env(y: np.ndarray) -> np.ndarray:
+    """30-90 Hz bandının RMS zarfı (10 ms kayan ortalama, ~1 ms adım): bas davulunun gövdesi."""
+    return _band_env(y, 30, 90, 0.010)
+
+
+def hf_env(y: np.ndarray) -> np.ndarray:
+    """2-8 kHz bandının RMS zarfı (5 ms kayan ortalama, ~1 ms adım): el çırpma / trampet gürültüsü.
+    Vurmalı (HPSS) bileşene uygulanır; akor ve vokal başlangıçlarını büyük ölçüde dışarıda bırakır."""
+    return _band_env(y, 2000, 8000, 0.005)
+
+
+def backbeat(env: np.ndarray, beats: np.ndarray, active) -> tuple[float, float]:
+    """Arka vuruş (2 ve 4'te çırpma/trampet) ölçütü.
+
+    Her vuruşun ±0.12 vuruşluk çevresinde zarfın en dik yükselişi (±4 ms fark) alınır; ölçüdeki
+    konuma (dizin mod 4) göre etkin vuruşlar üzerinden ortalanır: v[0..3].
+    s = (v1 + v3 - v0 - v2) / Σv : > 0 ise çırpmalar tek dizinlerde, ölçü başı çift dizinlerdedir
+    (0 ya da 2); < 0 ise tersi. oran = min(arka vuruşlar) / max(ölçü başı adayları): iki arka
+    vuruşun ikisi de belirgin mi? Yarım tempo türlerinde (trampet yalnız 3'te) oran < 1 çıkar.
+    On altılık ve sekizlik hi-hat'ler pencerenin (±0.12 vuruş) dışında kalır.
+    Dönüş: (s, oran); hesaplanamazsa (nan, nan)."""
+    if len(beats) < 16:
+        return float("nan"), float("nan")
+    hop_s = LF_HOP / SR_A
+    P = float(np.median(np.diff(beats)))
+    w = max(1, int(round(0.12 * P / hop_s)))
+    k = max(1, int(round(0.004 / hop_s)))
+    d = np.zeros(len(env))
+    d[k:-k] = env[2 * k:] - env[:-2 * k]
+    v = np.full(len(beats), np.nan)
+    for i, b in enumerate(beats):
+        c = int(round(b / hop_s))
+        if active[i] and c - w >= 0 and c + w < len(env):
+            v[i] = max(float(d[c - w:c + w].max()), 0.0)
+    if np.sum(np.isfinite(v)) < 16:
+        return float("nan"), float("nan")
+    m = np.array([np.nanmean(v[p::4]) if np.isfinite(v[p::4]).any() else 0.0 for p in range(4)])
+    tot = m.sum()
+    if not np.isfinite(tot) or tot <= 0:
+        return float("nan"), float("nan")
+    s = float((m[1] + m[3] - m[0] - m[2]) / tot)
+    par = 0 if s > 0 else 1
+    arka = min(m[(par + 1) % 4], m[(par + 3) % 4])
+    aday = max(m[par], m[par + 2])
+    return s, float(arka / aday) if aday > 0 else float("inf")
+
+
+def rise_phase(env: np.ndarray, beats: np.ndarray) -> float:
+    """Zarf vuruşa göre katlanır (her vuruş aralığı 0-1 evresine eşlenip ortalanır); en dik
+    yükselişin evresi döner. Dört-dörtlükte bas davulu her vuruştadır: doğru ızgarada ~0,
+    yarım vuruş kaymış ızgarada ~0.5. Yüzlerce vuruşun ortalaması arka vuruştaki bas notalarını
+    ve tek tek gürültüleri bastırır; davulun keskin atağı en dik yükseliş olarak kalır."""
+    if len(beats) < 9:
+        return float("nan")
+    hop_s = LF_HOP / SR_A
+    ph = np.arange(_EVRE_N) / _EVRE_N
+    t = beats[:-1, None] + ph[None, :] * np.diff(beats)[:, None]
+    ok = t[:, -1] < (len(env) - 1) * hop_s
+    if ok.sum() < 8:
+        return float("nan")
+    prof = np.interp(t[ok] / hop_s, np.arange(len(env)), env).mean(axis=0)
+    d = np.roll(prof, -2) - np.roll(prof, 2)
+    return float(np.argmax(d)) / _EVRE_N
+
+
+def _belirsiz(phi: float, pay: float = 0.1) -> bool:
+    """Evre, 'vuruşta' (0) ile 'arka vuruşta' (0.5) arasındaki sınırlara (0.25, 0.75) yakın mı?"""
+    return not np.isfinite(phi) or min(abs(phi - 0.25), abs(phi - 0.75)) < pay
+
+
+def offbeat_fix(beats: np.ndarray, env_kick: np.ndarray, hop_s: float,
+                lf_raw: np.ndarray | None = None, lf_perc: np.ndarray | None = None):
     """Arka vuruşa (offbeat) kilitlenmeyi düzeltir.
 
-    env_kick: vurmalı (HPSS) bileşenin 120 Hz altı başlangıç zarfı = bas davul.
-    Sentetik testte doğru vuruşta bu zarf arka vuruştakinin 1.6-4.4 katıydı;
-    ham bas bandı ise arka vuruştaki bas notaları yüzünden yanıltıcıydı.
-    Dönüş: (beats, kaydırıldı_mı, oran)
+    Birincil ölçüt: ham sinyalin 30-90 Hz zarfı vuruşa göre katlandığında en dik yükselişin
+    evresi (rise_phase); 0.25-0.75 arasındaysa ızgara yarım vuruş kaydırılır. Evre sınıra yakınsa
+    (±0.1) HPSS vurmalı bileşenin aynı ölçütüne, o da belirsizse eski orana bakılır.
+    Eski oran: env_kick (vurmalı bileşenin 120 Hz altı başlangıç zarfı) vuruşta / arka vuruşta,
+    < 0.8 ise kaydır. Gerçek müzik denemesinde bu oran 12 parçanın 3'ünde arka vuruştaki bas
+    notaları yüzünden 0.89-1.35 arasında kalıp yanılmıştı; katlanmış evre bağımsız bir izleyiciyle
+    (beat_this) 21 parçanın 21'inde uyuştu (bkz. arastirma/bagimsiz-vurus-karsilastirmasi.md).
+    Dönüş: (beats, kaydırıldı_mı, oran, bilgi)  bilgi: {'phi', 'phi_vurmali', 'kural'}
     """
+    info = {"phi": float("nan"), "phi_vurmali": float("nan"), "kural": "oran"}
     if len(beats) < 4:
-        return beats, False, float("nan")
+        return beats, False, float("nan"), info
     from scipy.ndimage import maximum_filter1d
     period = float(np.median(np.diff(beats)))
     # ızgara faz inceltmesinden sonra çağrılır; küçük kalan kaymalar için ±8 ms içindeki tepe
@@ -90,12 +180,21 @@ def offbeat_fix(beats: np.ndarray, env_kick: np.ndarray, hop_s: float):
     s0 = _env_at(env_m, hop_s, beats).sum()
     s_half = _env_at(env_m, hop_s, beats + period / 2).sum()
     ratio = float(s0 / (s_half + 1e-12))
-    if ratio < 0.8:
+    shift = ratio < 0.8
+    if lf_raw is not None:
+        info["phi"] = rise_phase(lf_raw, beats)
+        if not _belirsiz(info["phi"]):
+            shift, info["kural"] = 0.25 <= info["phi"] < 0.75, "evre"
+        elif lf_perc is not None:
+            info["phi_vurmali"] = rise_phase(lf_perc, beats)
+            if not _belirsiz(info["phi_vurmali"]):
+                shift, info["kural"] = 0.25 <= info["phi_vurmali"] < 0.75, "evre_vurmali"
+    if shift:
         b = beats + period / 2
         if beats[0] - period / 2 >= 0:
             b = np.concatenate([[beats[0] - period / 2], b])
-        return b, True, ratio
-    return beats, False, ratio
+        return b, True, ratio, info
+    return beats, False, ratio, info
 
 
 def refine_phase(beats: np.ndarray, env_full: np.ndarray, env_low: np.ndarray, hop_s: float):
@@ -197,11 +296,25 @@ def _z(x):
     return (x - x.mean()) / s if s > 1e-12 else np.zeros_like(x)
 
 
-def downbeat_phase(chroma_b: np.ndarray, low_db: np.ndarray, rms_db: np.ndarray, active) -> int:
-    """Ölçü başı fazı (0..3): armoni değişimi + bas/enerji girişi en güçlü olan faz."""
+BACKBEAT_ORAN = 1.25   # iki arka vuruş da ölçü başı adaylarından en az bu kadar güçlü olmalı
+
+
+def downbeat_phase(chroma_b: np.ndarray, low_db: np.ndarray, rms_db: np.ndarray, active,
+                   bb: tuple[float, float] | None = None) -> int:
+    """Ölçü başı fazı (0..3): armoni değişimi + bas/enerji girişi en güçlü olan faz.
+
+    bb = backbeat() sonucu. Arka vuruş belirginse (oran >= BACKBEAT_ORAN) adaylar ölçü başının
+    tek/çift sınıfıyla sınırlanır; öznitelik yalnızca kalan iki aday (p, p+2) arasında seçer.
+    26 gerçek parçada eski öznitelik tek başına ölçü başını çoğunlukla bir vuruş kaydırıyordu:
+    enerji/armoni girişleri çoğu zaman çırpmanın düştüğü 2. ve 4. vuruşta en güçlü çıkıyor
+    (bkz. arastirma/bagimsiz-vurus-karsilastirmasi.md)."""
     n = len(chroma_b)
     if n < 8:
         return 0
+    adaylar = range(4)
+    if bb is not None and np.isfinite(bb[0]) and np.isfinite(bb[1]) and bb[1] >= BACKBEAT_ORAN:
+        par = 0 if bb[0] > 0 else 1
+        adaylar = (par, par + 2)
     c = chroma_b / (np.linalg.norm(chroma_b, axis=1, keepdims=True) + 1e-9)
     chg = np.zeros(n)
     chg[1:] = 1 - np.sum(c[1:] * c[:-1], axis=1)
@@ -211,8 +324,7 @@ def downbeat_phase(chroma_b: np.ndarray, low_db: np.ndarray, rms_db: np.ndarray,
     rms_on[1:] = np.maximum(0, np.diff(rms_db))
     feat = _z(chg) + 0.5 * _z(low_on) + 0.5 * _z(rms_on)
     feat = np.where(active, feat, 0.0)
-    scores = [feat[p::4].mean() for p in range(4)]
-    return int(np.argmax(scores))
+    return int(max(adaylar, key=lambda p: feat[p::4].mean()))
 
 
 def novelty_curve(F: np.ndarray, w: int = 16) -> np.ndarray:
@@ -499,6 +611,8 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
 
     # HPSS: armonik (ton için) ve vurmalı (bas davul için) bileşenler
     yh, yp, eH, eP = hpss_chunked(ya)
+    lf_raw, lf_perc = lf_env(ya), lf_env(yp)
+    hf_perc = hf_env(yp)
     M, _, _ = mel_chunked(yp, SR_A, 1024, HOP_KICK, 64)
     lk = librosa.power_to_db(M)
     del M, yp
@@ -516,7 +630,8 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
     lo, hi = bpm_range
     beats = fold_bpm(beats, lo, hi, env_kick, HOP_KICK / SR_A)
     beats = refine_phase(beats, env_full, env_low, hop_s)
-    beats, shifted, kick_ratio = offbeat_fix(beats, env_kick, HOP_KICK / SR_A)
+    beats, shifted, kick_ratio, evre = offbeat_fix(beats, env_kick, HOP_KICK / SR_A, lf_raw, lf_perc)
+    del lf_raw, lf_perc
     if shifted:
         beats = refine_phase(beats, env_full, env_low, hop_s)
     env_comb = env_full / (env_full.max() + 1e-9) + env_low / (env_low.max() + 1e-9)
@@ -563,7 +678,9 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
     start_beat = int(act_idx[0]) if len(act_idx) else 0
     end_beat = int(act_idx[-1]) if len(act_idx) else len(beats) - 1
 
-    db = downbeat_phase(chroma_b, low_db, rms_db, active)
+    bb = backbeat(hf_perc, beats, active)
+    del hf_perc
+    db = downbeat_phase(chroma_b, low_db, rms_db, active, bb)
     cn = chroma_b / (chroma_b.sum(axis=1, keepdims=True) + 1e-9)
     nov = novelty_curve(np.hstack([bands_b, cn * 3]))
     ph = phrase_phase(nov, hf_on, db)
@@ -590,8 +707,13 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
         "grid_resid_ms": float(resid * 1000) if np.isfinite(resid) else None,
         "offbeat_fixed": bool(shifted),
         "kick_ratio": round(kick_ratio, 3) if np.isfinite(kick_ratio) else None,
+        "kick_phase": round(evre["phi"], 3) if np.isfinite(evre["phi"]) else None,
+        "offbeat_rule": evre["kural"],
         "beats": [round(float(x), 5) for x in beats],
         "downbeat": db,
+        "backbeat": round(bb[0], 3) if np.isfinite(bb[0]) else None,
+        "backbeat_ratio": round(bb[1], 2) if np.isfinite(bb[1]) else None,
+        "downbeat_rule": "arka_vurus" if (np.isfinite(bb[1]) and bb[1] >= BACKBEAT_ORAN) else "oznitelik",
         "phrase": ph,
         "start_beat": start_beat,
         "end_beat": end_beat,

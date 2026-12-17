@@ -5,6 +5,13 @@ yayınlarla** yapıldı. Kaynak: Internet Archive netlabel koleksiyonu, house / 
 etiketli 12 parça, 11 farklı sanatçı. Ses dosyaları bu depoya **eklenmedi**; yalnız sonuçlar
 burada. Lisanslar ve atıflar aşağıda.
 
+> **Sonradan eklenen not.** Bu denemenin vuruşları daha sonra bağımsız bir izleyiciyle (beat_this)
+> karşılaştırıldı; bkz. `bagimsiz-vurus-karsilastirmasi.md`.
+> - Aşağıdaki "4 parçada otomatik düzeltildi" doğruydu. Ama 3 parça (Turn, Mikado, Miga) hâlâ arka
+>   vuruştaydı ve bu miksin 6, 8, 9 ve 11. geçişlerinde davullar yarım vuruş kayık çalıyordu.
+> - Ölçü başları da çoğu parçada bir vuruş kayıktı.
+> - Analiz sürümü 8 ile ikisi de düzeltildi ve miks yeniden üretildi.
+
 ## Özet
 
 | | Sonuç |

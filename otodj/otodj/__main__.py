@@ -232,7 +232,19 @@ def build_parser():
     return ap
 
 
+def _guvenli_cikis():
+    """Windows'ta çıktı dosyaya ya da boruya yönlendirilince Python sistem kod sayfasını (ör. cp1254)
+    kullanır; ✓, →, ↳ gibi imler orada yoktur ve print UnicodeEncodeError ile programı durdurur.
+    Kodlanamayan im '?' olarak yazılsın."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):     # yeniden yapılandırılamayan akış (ör. test yakalayıcısı)
+            pass
+
+
 def main(argv=None):
+    _guvenli_cikis()
     args = build_parser().parse_args(argv)
     args.func(args)
 

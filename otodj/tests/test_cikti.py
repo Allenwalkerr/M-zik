@@ -184,3 +184,16 @@ def test_kisa_parca_miksten_cikarilir():
     errs = {}
     kept = drop_short([{"path": "a", "duration": 6.0}, {"path": "b", "duration": MIN_TRACK_S + 1}], errs)
     assert [t["path"] for t in kept] == ["b"] and "çok kısa" in errs["a"]
+
+
+def test_yonlendirilen_cikti_kod_sayfasi():
+    # Windows'ta çıktı dosyaya yönlendirilince kodlama cp1254 olur; '✓' gibi imler çökertmemeli
+    import os
+    import subprocess
+    import sys
+    env = dict(os.environ, PYTHONIOENCODING="cp1254")
+    code = "from otodj.__main__ import _guvenli_cikis; _guvenli_cikis(); print('✓ şarkı → ↳')"
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, env=env)
+    assert res.returncode == 0, res.stderr.decode(errors="replace")
+    assert res.stdout.decode("cp1254").strip() == "? şarkı ? ?"
+

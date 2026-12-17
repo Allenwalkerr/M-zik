@@ -119,3 +119,101 @@ def test_ayni_dosyanin_kopyasi_bir_kez_sayilir(tmp_path, monkeypatch):
     assert sorted(res) == sorted([str(paths[0]), str(paths[2])])
     assert "kopyası" in errs[str(paths[1])]
     assert len(calls) == 2
+
+
+def _davul_ve_arka_bas(bpm=124.0, n_beats=96, lead=0.3):
+    """Her vuruşta bas davul (110 Hz'den 50 Hz'e hızla inen keskin atak), her arka vuruşta davul
+    kadar güçlü, 30 ms ataklı bas notası. Gerçek parçalardaki (Turn, Mikado, Miga) durum: eski
+    oran ölçütü bas notalarını davul sanıp ızgarayı arka vuruşta bırakıyordu.
+    Sınır (belgelendi): bas notasının atağı davulunki kadar keskinse (eşit güçte ~10-20 ms, %40
+    güçlü bas 30 ms'ye kadar) evre ölçütü de yanılır; en dik yükseliş bas notasınındır."""
+    sr, P = analysis.SR_A, 60.0 / bpm
+    y = np.zeros(int((lead + n_beats * P + 1.0) * sr))
+    t = np.arange(int(0.25 * sr)) / sr
+    kick = np.sin(2 * np.pi * (50 * t + 60 * 0.01 * (1 - np.exp(-t / 0.01)))) * np.exp(-t / 0.15)
+    tb = np.arange(int(0.45 * P * sr)) / sr
+    bas = np.sin(2 * np.pi * 55 * tb) * np.minimum(1.0, tb / 0.030)
+    for k in range(n_beats):
+        i = int(round((lead + k * P) * sr))
+        y[i:i + len(kick)] += kick
+        j = int(round((lead + (k + 0.5) * P) * sr))
+        y[j:j + len(bas)] += bas
+    return y, lead + np.arange(n_beats) * P, P
+
+
+def test_katlanmis_bas_evresi_arka_vurustaki_basa_kanmaz():
+    y, beats, P = _davul_ve_arka_bas()
+    env = analysis.lf_env(y)
+    phi = analysis.rise_phase(env, beats)
+    assert min(phi, 1 - phi) < 0.05, f"doğru ızgarada evre {phi:.3f}"
+    phi2 = analysis.rise_phase(env, beats + P / 2)
+    assert abs(phi2 - 0.5) < 0.05, f"yarım vuruş kaymış ızgarada evre {phi2:.3f}"
+
+
+def test_arka_vurus_duzeltmesi_evre_kurali():
+    y, beats, P = _davul_ve_arka_bas()
+    lf = analysis.lf_env(y)
+    hop = analysis.HOP_KICK / analysis.SR_A
+    # eski oran ölçütünü yanıltan kick zarfı: vuruşta ve arka vuruşta eşit başlangıç
+    ek = np.zeros(int(len(y) / analysis.HOP_KICK) + 1)
+    for b in beats:
+        ek[int(round(b / hop))] = 1.0
+        ek[int(round((b + P / 2) / hop))] = 1.0
+    yanlis = beats[:-1] + P / 2
+    out, kaydi, oran, bilgi = analysis.offbeat_fix(yanlis, ek, hop, lf)
+    assert oran > 0.8                     # eski kural tek başına kaydırmazdı
+    assert kaydi and bilgi["kural"] == "evre"
+    hata = ((out - beats[0] + P / 2) % P) - P / 2
+    assert np.abs(hata).max() < 0.002
+    out2, kaydi2, _, bilgi2 = analysis.offbeat_fix(beats, ek, hop, lf)
+    assert not kaydi2 and bilgi2["kural"] == "evre"
+    assert np.array_equal(out2, beats)
+
+
+def _vurmali_zarf(P, n_beats, vurus_gucu, t0=0.5):
+    """~1 ms adımlı yapay 2-8 kHz zarfı: vurus_gucu(i) genlikli hızlı ataklı darbeler, ayrıca her
+    on altılıkta (P/4, 3P/4) ve sekizlikte (P/2) güçlü hi-hat (arka vuruş ölçütünü bozmamalı)."""
+    hop = analysis.LF_HOP / analysis.SR_A
+    env = np.zeros(int((t0 + (n_beats + 1) * P) / hop))
+    darbe = np.exp(-np.arange(int(0.08 / hop)) * hop / 0.02)
+
+    def koy(t, g):
+        i = int(round(t / hop))
+        m = min(len(darbe), len(env) - i)
+        env[i:i + m] = np.maximum(env[i:i + m], g * darbe[:m])
+    for i in range(n_beats):
+        t = t0 + i * P
+        koy(t, vurus_gucu(i))
+        for q in (0.25, 0.5, 0.75):
+            koy(t + q * P, 1.5)
+    return env.astype(np.float32), t0 + np.arange(n_beats) * P
+
+
+def test_arka_vurus_olcutu():
+    P, n = 60 / 125.0, 128
+    act = np.ones(n, dtype=bool)
+    # çırpma 2 ve 4'te (tek dizinler), ölçü başı çift dizinlerde
+    env, beats = _vurmali_zarf(P, n, lambda i: 2.0 if i % 2 == 1 else 0.3)
+    s, oran = analysis.backbeat(env, beats, act)
+    assert s > 0.5 and oran > 3
+    # bir vuruş kaymış ızgara: işaret döner
+    s2, _ = analysis.backbeat(env, beats[1:], act[1:])
+    assert s2 < -0.5
+    # yarım tempo (trampet yalnız 3'te): iki taraflı koşul sağlanmaz, kural devreye girmemeli
+    env3, _ = _vurmali_zarf(P, n, lambda i: 2.0 if i % 4 == 2 else 0.3)
+    _, oran3 = analysis.backbeat(env3, beats, act)
+    assert oran3 < analysis.BACKBEAT_ORAN
+
+
+def test_olcu_basi_tek_cift_sinirlamasi():
+    # enerji/armoni girişleri 2. vuruşta (faz 1) en güçlü: eski öznitelik ölçü başını faz 1 sanır
+    n = 256
+    chroma = np.ones((n, 12))                                  # armoni sabit
+    rms = np.array([0.0, 3.0, 2.0, 1.0] * (n // 4))            # her ölçüde 2. vuruşta enerji sıçraması
+    low = np.zeros(n)
+    low[0::16] = 2.0                      # seyrek bas girişi ölçü başında (faz 0)
+    act = np.ones(n, dtype=bool)
+    assert analysis.downbeat_phase(chroma, low, rms, act) == 1
+    assert analysis.downbeat_phase(chroma, low, rms, act, (0.6, 3.0)) == 0
+    # arka vuruş belirsizse (oran eşiğin altında) eski davranış korunur
+    assert analysis.downbeat_phase(chroma, low, rms, act, (0.6, 1.0)) == 1

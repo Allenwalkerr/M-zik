@@ -34,6 +34,15 @@ regresyon testi eklendi; testlerin eski kodda ne yaptığı en sonda yazıyor.
 | 10 | Açık | Ritimsiz (davulsuz) bir parça "80 BPM, değişken ızgara" sayılıp mikse alınıyor | Öneri |
 | 11 | Gözlem | Sessiz bölgelerin hepsi kaynak parçalarda da var; miksin sonunda son parçanın kendi 7,6 s'lik sönümü duruyor | Değişiklik yok |
 
+**Sonradan eklenen not.** Bu denetimden sonra bağımsız bir vuruş izleyiciyle (beat_this)
+karşılaştırma yapıldı; bkz. `bagimsiz-vurus-karsilastirmasi.md`. İki hata daha bulunup
+düzeltildi (analiz sürümü 8):
+- 12 parçanın 3'ünde ızgara arka vuruştaydı. Bu miksin 6, 8, 9 ve 11. geçişlerinde davullar yarım
+  vuruş kayık çalıyordu.
+- Ölçü başı çoğu parçada bir vuruş kayıktı.
+
+Aşağıdaki "ölçülen hiza farkı" değerleri yarım vuruş hatasını göremez; o belgede açıklanıyor.
+
 ### 1. Rubber Band seviye kaybı
 
 **Belirti.**

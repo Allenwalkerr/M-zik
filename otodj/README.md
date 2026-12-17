@@ -52,6 +52,10 @@ otodj --help
 Kurmadan da çalıştırabilirsiniz: `pip install -r requirements.txt`, ardından `otodj/` klasöründe
 `python -m otodj ...`.
 
+Hazır paketle (`otodj-0.2.0-py3-none-any.whl`) adım adım kurulum (Windows, macOS, Linux), sık
+kullanılan seçenekler ve sorun giderme: `KURULUM.md`. Paketi kaynaktan üretmek için: `otodj/`
+klasöründe `pip wheel --no-deps -w dist .`
+
 ## Kullanım
 
 ```
@@ -113,10 +117,22 @@ dosyasındaki okumalardan gelir.
   dizinleyebiliyordu. Bu kırılganlık kayıplı kodlanmış dosyalarla, kayma ve on altılık sorunu ise
   gerçek müzik denemesinde ortaya çıktı.
 - **Arka vuruş denetimi.** Vuruş izleyiciler bazen hi-hat ve basın çaldığı arka vuruşa (offbeat)
-  kilitlenir. Bunu yakalamak için HPSS ile ayrılmış vurmalı bileşenin 120 Hz altı (bas davul)
-  zarfına bakılır: doğru fazda bu zarf, yarım vuruş ötesindekinden belirgin biçimde güçlüdür.
-- **Ölçü başı (downbeat).** Akor değişimi (kroma farkı), bas girişi ve enerji artışının en güçlü
-  olduğu faz (4'te 1) seçilir.
+  kilitlenir. Ham sinyalin 30–90 Hz (bas davul gövdesi) RMS zarfı vuruş aralıklarına göre katlanıp
+  ortalanır ve en dik yükselişin evresi bulunur. Davulun atağı bas notalarınınkinden keskin
+  olduğu için doğru ızgarada bu evre ~0'dır. 0,25–0,75 arasındaysa ızgara yarım vuruş kaydırılır.
+  Sınıra yakın durumlarda aynı ölçüt vurmalı (HPSS) bileşende, o da belirsizse eski kick oranıyla
+  denenir. Bağımsız bir izleyiciyle (beat_this) 21 güvenilir gerçek parçada 21/21 doğru karar
+  verdi. Eski oran ölçütü 17/21'di; arka vuruşta güçlü bas olan parçalarda yanılıyordu.
+  Ayrıntılar: `arastirma/bagimsiz-vurus-karsilastirmasi.md`.
+- **Ölçü başı (downbeat).** Önce arka vuruşa bakılır: vurmalı bileşenin 2–8 kHz zarfında el çırpma
+  ya da trampet 2. ve 4. vuruşta belirginse, ölçü başı tek/çift sınıfı buradan belirlenir. Bu,
+  iki arka vuruşun ikisi de ölçü başı adaylarından en az 1,25 kat güçlüyse uygulanır; böylece
+  trampetin yalnız 3. vuruşta olduğu yarım tempo türleri dışarıda kalır. Kalan iki aday arasında
+  (ya da arka vuruş belirsizse dört faz arasında) akor değişimi, bas girişi ve enerji artışının en
+  güçlü olduğu faz seçilir. Yalnız ikinci ölçüt kullanılırken ölçü başı 26 gerçek parçanın
+  15'inde bir vuruş kayıktı. Bunun nedeni enerji girişlerinin çoğu zaman çırpmanın düştüğü
+  vuruşlarda en güçlü çıkmasıydı. Arka vuruş ölçütüyle tek/çift sınıfı beat_this ile 23/26
+  parçada uyuşuyor.
 - **Cümle başı.** 32 vuruşluk (8 ölçü) cümlenin başı aranır. Bölüm değişimlerini gösteren yenilik
   eğrisi ve zil (crash) girişleri kullanılır. Kim vd. (2020) DJ geçişlerinin 32 vuruşun katlarında
   yoğunlaştığını göstermiştir.
@@ -173,11 +189,13 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
   inecek kadar kısılıp yeniden kodlanır. Örnek: 61 dakikalık gerçek miksde MP3 −0,49 dB, Opus
   −0,75 dB kısıldı. Opus 48 kHz'e soxr ile örneklenir. Biçimler paralel kodlanır.
 - **Kalite denetimi.** Her karışım geçişinde iki parçanın başlangıç zarfları çapraz ilintilenir ve
-  hiza farkı milisaniye olarak `tracklist.txt`'ye yazılır.
+  hiza farkı milisaniye olarak `tracklist.txt`'ye yazılır. Bu ölçüm ±¼ vuruş içinde arar; yalnız
+  küçük kaymaları (birkaç ms) yakalar. Yarım vuruşluk bir hatayı göremez: on altılık hi-hat'ler her
+  çeyrekte tepe ürettiği için böyle bir hata sıfıra yakın okunur.
 
 ## Test sonuçları
 
-`pytest` ile 51 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
+`pytest` ile 56 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
 yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor. Gerçek müzikle
 yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks) ayrıca
 `arastirma/gercek-muzik-denemesi.md` dosyasında anlatılıyor.
@@ -198,20 +216,25 @@ yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks)
 
 ## Sınırlamalar
 
-- Yukarıdaki doğruluklar sentetik parçalardan. Gerçek müzik denemesi 12 Creative Commons
-  parçasıyla yapıldı; orada vuruşları elle işaretlenmiş bir "doğru cevap" yok. Kesin değerlendirme
-  dinleyerek yapılmalı (bkz. `arastirma/gercek-muzik-denemesi.md`).
+- Yukarıdaki doğruluklar sentetik parçalardan. Gerçek müzikte vuruşları elle işaretlenmiş bir
+  "doğru cevap" yok. Bunun yerine 26 Creative Commons parçasında bağımsız bir izleyiciyle
+  (beat_this) karşılaştırma yapıldı. beat_this'le evre tutarlılığı ≥ 0,85 olan 19 parçada vuruş F
+  ölçüsü 0,84–1,00 (medyan 0,98). Anlaşmazlıklar fiziksel ölçümlerle incelendi (bkz.
+  `arastirma/bagimsiz-vurus-karsilastirmasi.md`). Kesin değerlendirme yine dinleyerek yapılmalı.
 - **Ritmi belirsiz parçalar** (ör. dört-dörtlük olmayan, tempogramı 110/140/185 arasında gidip
   gelen bir parça) yine de "sabit" ızgarayla karışıma sokulabiliyor. Denemede böyle bir geçişte
   önce −101 ms hiza farkı ölçüldü; esnetme düzeltmelerinden sonra (bkz. `arastirma/kalite-denetimi.md`)
   aynı geçiş +1,4 ms ölçülüyor, ama dinlenerek doğrulanmadı. Ritim güvenine göre eko/kısa geçişe
   düşme henüz yok.
-- Bas davulu vuruşla arka vuruş arasında belirgin üstünlük kurmayan parçalarda (denemede 2/12)
-  yarım vuruş hatası dışlanamıyor.
+- Arka vuruştaki bas notasının atağı bas davulunki kadar keskinse yarım vuruş denetimi yanılabilir.
+  Sentetik denemede davula eşit güçte, ~10–20 ms ataklı bas yanılttı. 26 gerçek parçada
+  görülmedi.
 - **Ton tahmini** hataya açıktır. Bu yalnız bu programın sorunu değildir: Gebhardt (2016), Traktor'ün
   tonunun uzmanla 20 parçanın yalnız 6'sında (%30) uyuştuğunu bulmuştur. Mümkünse ton etiketi kullanın.
-- **Ölçü ve cümle başı** sezgiseldir. Alışılmadık yapılı parçalarda cümleler bir ölçü kayabilir;
-  vuruş hizası yine de korunur.
+- **Ölçü ve cümle başı** sezgiseldir. Arka vuruş ölçütüyle tek/çift sınıfı çoğunlukla doğru
+  (26 parçada beat_this ile 23 uyum). Ölçü başı yine de yarım ölçü (2 vuruş) kayabilir: 26 parçanın
+  9'unda beat_this'ten 2 vuruş farklı. O zaman çırpmalar üst üste gelir ama cümle sınırları 2
+  vuruş kayar. Vuruş hizası her durumda korunur.
 - Davulu olmayan ya da çok serbest tempolu parçalar (ambient, canlı kayıt) analizde atlanabilir
   ya da zayıf hizalanabilir.
 - Vokallerin çakışması denetlenmez; iki vokal üst üste binebilir.
