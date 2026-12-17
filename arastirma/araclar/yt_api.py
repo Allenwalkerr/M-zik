@@ -2,7 +2,7 @@
 
 Key: either saved as a network secret for www.googleapis.com
 (header X-goog-api-key, injected by the session proxy), or read from the
-YOUTUBE_API_KEY environment variable. The key is never written to disk.
+YOUTUBE_API_KEY (or GOOGLE_API_KEY) environment variable. The key is never written to disk.
 
 usage: python3 -I yt_api.py OUTDIR VIDEO_ID [VIDEO_ID ...]
 """
@@ -17,7 +17,7 @@ API = "https://www.googleapis.com/youtube/v3/"
 
 
 def get(method, **params):
-    key = os.environ.get("YOUTUBE_API_KEY")
+    key = os.environ.get("YOUTUBE_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if key:
         params = dict(params, key=key)
     url = API + method + "?" + urllib.parse.urlencode(params)

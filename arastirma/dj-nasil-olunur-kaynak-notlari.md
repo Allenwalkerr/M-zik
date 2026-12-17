@@ -93,6 +93,7 @@ Araştırma tarihi: 17 Aralık 2026. Her kaynak için ne kadarının okunduğu v
   - Bu yüzden ayna, arşiv ya da proxy ile aşılmadı.
   - Önceki yanıtta verilen Reddit "özetleri", arama sonuçlarındaki üçüncü taraf bir ayna alan adından geliyordu (lr.*.psf.lt). Bunlar zayıf kanıt sayılmalı.
   - Meşru yol: kullanıcı başlıkları kendi tarayıcısında açar, metni yapıştırır ya da PDF olarak yükler.
+  - GitHub'da DJ öğrenimiyle ilgili kayda değer bir depo yok; arama sonuçları 0–5 yıldızlı kişisel projeler. GitHub'daki Reddit araçları (PRAW, kazıyıcılar) ya kapalı API'yi ya da engel aşmayı gerektiriyor, bu yüzden kullanılmadı.
 - **YouTube:**
   - Arama sonuçları ve izlenme sayıları alındı. Transkript istekleri 429 ile reddedildi.
   - 17 Aralık 2026'da bu makinedeki izleme sayfaları google.com/sorry CAPTCHA sayfasına yönleniyor. Anthropic'in sayfa okuma aracı ise yalnızca boş bir sayfa iskeleti (footer) döndürüyor.
@@ -102,6 +103,16 @@ Araştırma tarihi: 17 Aralık 2026. Her kaynak için ne kadarının okunduğu v
     - Ya da `YOUTUBE_API_KEY` ortam değişkeni olarak.
   - Betik: `arastirma/araclar/yt_api.py`. Kullanım: `python3 -I yt_api.py ÇIKTI_KLASÖRÜ VIDEO_ID...`
   - Kota tahmini: 44 video için en fazla yaklaşık 133 birim. Günlük kota 10.000 birim.
+  - **Transkript yolu:** Gemini API'nin resmî YouTube URL girişi. Google videoyu kendi tarafında işliyor; bu makineye hiçbir şey indirilmiyor.
+    - Sınırlar: yalnızca herkese açık videolar. Ücretsiz katmanda günde 8 saat. Özellik önizleme aşamasında.
+    - Çıktı model üretimidir, YouTube'un kendi altyazısı değildir. Taslak transkript olarak ele alınmalı.
+    - Betik: `arastirma/araclar/gemini_transkript.py`.
+    - Anahtar şu iki yoldan biriyle eklenmeli:
+      - Network secret: host `generativelanguage.googleapis.com`, header `x-goog-api-key`.
+      - Ortam değişkeni: `GEMINI_API_KEY` ya da `GOOGLE_API_KEY`. `GOOGLE_API_KEY`'i iki betik de okuyor.
+    - Aynı Google projesinde iki API de etkinse tek bir anahtar ikisinde de çalışır.
+  - **youtube-transcript-api (GitHub) kullanılmadı.** Kendi README'si bulut IP'lerinin engellendiğini yazıyor. Önerdiği çözüm, ücretli konut (residential) proxy'si üzerinden IP'yi gizlemek. Bu bir engel aşma yöntemi.
+  - 17 Aralık 2026 itibarıyla iki API de bu makineden yanıt veriyor; anahtarsız istekler 403 PERMISSION_DENIED dönüyor. Betikler anahtar olmadığı için henüz uçtan uca denenmedi.
 - **X, TikTok, Instagram:** Oturum açma ya da JavaScript duvarı var. TikTok otomatik tarayıcıya hata verdi. Arama motoru bu platformlardaki gönderileri dizinlememiş.
 - **Diğer dillerdeki forumlar:** Fransızca ve İspanyolca VirtualDJ forumları, Zhihu, Yahoo Chiebukuro, Ekşi Sözlük ve Technopat yalnızca arama özetleri üzerinden görüldü.
 - **İndirilemeyen tezler:** Bell (Newcastle 2009) ve Ross (UNC) tezlerinin PDF'leri inmedi.
