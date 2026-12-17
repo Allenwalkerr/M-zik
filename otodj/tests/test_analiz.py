@@ -205,6 +205,64 @@ def test_arka_vurus_olcutu():
     assert oran3 < analysis.BACKBEAT_ORAN
 
 
+def test_arka_vurus_yarim_vurus_karari():
+    P, n = 60 / 98.0, 128
+    act = np.ones(n, dtype=bool)
+    env, beats = _vurmali_zarf(P, n, lambda i: 2.0 if i % 2 == 1 else 0.3)   # trampet 2 ve 4'te
+    # doğru ızgara: kaydırma yok
+    assert not analysis.backbeat_shift(analysis.backbeat(env, beats, act),
+                                       analysis.backbeat(env, beats + P / 2, act))
+    # yarım vuruş kaymış ızgara (ör. senkoplu davulda bas davulu kuralının yanılması): kaydır
+    yanlis = beats[:-1] + P / 2
+    bb = analysis.backbeat(env, yanlis, act[:-1])
+    bbh = analysis.backbeat(env, yanlis + P / 2, act[:-1])
+    assert bbh[1] >= analysis.YARIM_ORAN and abs(bbh[0]) >= analysis.YARIM_KAT * abs(bb[0])
+    assert analysis.backbeat_shift(bb, bbh)
+    # yarım tempo (trampet yalnız 3'te) ya da trampetsiz parça: karar verilmez
+    for guc in (lambda i: 2.0 if i % 4 == 2 else 0.3, lambda i: 0.3):
+        env2, _ = _vurmali_zarf(P, n, guc)
+        for g in (beats, yanlis):
+            a = act[:len(g)]
+            assert not analysis.backbeat_shift(analysis.backbeat(env2, g, a), analysis.backbeat(env2, g + P / 2, a))
+    # mevcut ızgaradaki arka vuruş karşıtlığı yeterince güçlüyse kaydırılmaz
+    assert not analysis.backbeat_shift((0.4, 2.0), (0.5, 3.0))
+    assert not analysis.backbeat_shift((0.05, 2.0), (0.5, 1.5))     # kaydırılmışın oranı daha düşük
+    assert not analysis.backbeat_shift((float("nan"), float("nan")), (float("nan"), float("nan")))
+
+
+def test_senkoplu_davulda_yarim_vurus_duzeltmesi():
+    """Rock benzeri ritim: bas davulu yalnız 've'lerde (senkoplu), trampet 2 ve 4'te, hi-hat sekizliklerde.
+    Bas davulu kuralı vuruşu davula koyar (yarım vuruş hata); arka vuruş kuralı düzeltmeli."""
+    sr, bpm, n_beats, lead = 44100, 100.0, 96, 0.5
+    P = 60 / bpm
+    rng = np.random.default_rng(3)
+    y = np.zeros(int((lead + n_beats * P + 2) * sr), np.float32)
+    kick = synth._kick(sr)
+    snare = synth._noise_burst(sr, 0.18, 25, rng, hp=False) * 0.8
+    hat = synth._noise_burst(sr, 0.05, 90, rng, hp=True) * 0.3
+
+    def koy(sig, t, g=1.0):
+        i = int(round(t * sr))
+        m = min(len(sig), len(y) - i)
+        y[i:i + m] += g * sig[:m]
+    for i in range(n_beats):
+        t = lead + i * P
+        koy(hat, t)
+        koy(hat, t + P / 2, 0.7)
+        if i % 4 in (1, 3):
+            koy(snare, t)
+        if i % 4 in (0, 2):
+            koy(kick, t + P / 2)
+    r = analysis.analyze_signal(np.vstack([y, y]), sr)
+    b = np.asarray(r["beats"])
+    hata = ((b - lead + P / 2) % P) - P / 2
+    assert abs(r["bpm"] - bpm) < 0.01
+    assert r["offbeat_rule"] == "arka_vurus"
+    assert np.abs(hata).max() < 0.005, f"en büyük hata {np.abs(hata).max() * 1000:.1f} ms"
+    k0 = int(np.argmin(np.abs(b - lead)))                   # gerçek ilk ölçü başının dizini
+    assert (r["downbeat"] - k0) % 2 == 0                    # trampet 2 ve 4'te: ölçü başı tek/çift doğru
+
+
 def test_olcu_basi_tek_cift_sinirlamasi():
     # enerji/armoni girişleri 2. vuruşta (faz 1) en güçlü: eski öznitelik ölçü başını faz 1 sanır
     n = 256

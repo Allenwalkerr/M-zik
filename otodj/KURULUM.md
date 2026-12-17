@@ -1,10 +1,10 @@
-# otodj 0.3.0 — kendi bilgisayarında kurulum ve deneme
+# otodj 0.3.1 — kendi bilgisayarında kurulum ve deneme
 
 otodj, bir klasördeki müzik dosyalarını analiz eder, uyumlu bir sıraya koyar ve vuruşları eşlenmiş,
 bas takaslı geçişlerle **tek, kesintisiz bir miks dosyası** üretir. Çevrimdışı çalışır; müziğin
 hiçbir yere gönderilmez.
 
-Pakette tek dosya var: `otodj-0.3.0-py3-none-any.whl`. Bu, Python'un kurulum paketidir (içinde
+Pakette tek dosya var: `otodj-0.3.1-py3-none-any.whl`. Bu, Python'un kurulum paketidir (içinde
 yalnızca otodj'nin kendi kodu var). Gereken kütüphaneleri (numpy, scipy, librosa, soundfile,
 pyloudnorm) pip kurulum sırasında kendisi indirir.
 
@@ -53,11 +53,11 @@ yazın:
 ```
 cd %USERPROFILE%\Downloads
 py -m venv otodj-env
-.\otodj-env\Scripts\pip install otodj-0.3.0-py3-none-any.whl
+.\otodj-env\Scripts\pip install otodj-0.3.1-py3-none-any.whl
 .\otodj-env\Scripts\otodj --version
 ```
 
-Son satır `0.3.0` yazmalı. PowerShell'de `cd %USERPROFILE%\Downloads` yerine
+Son satır `0.3.1` yazmalı. PowerShell'de `cd %USERPROFILE%\Downloads` yerine
 `cd $env:USERPROFILE\Downloads` yazın.
 
 **5. Deneyin.** Birkaç parçalık bir klasörle başlayın. Yollarda boşluk ya da Türkçe karakter
@@ -81,7 +81,7 @@ PowerShell betik çalıştırmayı reddederse bir kez şunu yazın:
 ```
 brew install python@3.13 ffmpeg rubberband
 python3.13 -m venv ~/otodj-env
-~/otodj-env/bin/pip install ~/Downloads/otodj-0.3.0-py3-none-any.whl
+~/otodj-env/bin/pip install ~/Downloads/otodj-0.3.1-py3-none-any.whl
 ~/otodj-env/bin/otodj miksle ~/Music/Deneme -o ~/Music/Deneme_miks
 ```
 
@@ -90,7 +90,7 @@ python3.13 -m venv ~/otodj-env
 ```
 sudo apt install python3-venv ffmpeg rubberband-cli
 python3 -m venv ~/otodj-env
-~/otodj-env/bin/pip install ~/Downloads/otodj-0.3.0-py3-none-any.whl
+~/otodj-env/bin/pip install ~/Downloads/otodj-0.3.1-py3-none-any.whl
 ~/otodj-env/bin/otodj miksle ~/Muzik/Deneme -o ~/Muzik/Deneme_miks
 ```
 
@@ -131,8 +131,9 @@ Hepsi için `otodj miksle --help` yazın.
 
 Örnek: `otodj miksle Muzik -o Cikti --gecis-turu drop --kesme 1/2 --bicim flac,opus`
 
-0.3.0'da analiz biçimi değişti (alçak bant enerjisi eklendi); önceki sürümün `analiz.json`
-önbelleği kullanılmaz, parçalar bir kez yeniden analiz edilir.
+0.3.0'da analiz biçimi değişti (alçak bant enerjisi eklendi), 0.3.1'de yarım vuruş denetimi
+iyileştirildi (senkoplu davul ve arka vuruştaki bas için). Önceki sürümlerin `analiz.json`
+önbelleği kullanılmaz; parçalar bir kez yeniden analiz edilir.
 
 ## Neyi dinlemeli
 

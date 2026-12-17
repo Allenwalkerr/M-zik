@@ -52,7 +52,7 @@ otodj --help
 Kurmadan da çalıştırabilirsiniz: `pip install -r requirements.txt`, ardından `otodj/` klasöründe
 `python -m otodj ...`.
 
-Hazır paketle (`otodj-0.3.0-py3-none-any.whl`) adım adım kurulum (Windows, macOS, Linux), sık
+Hazır paketle (`otodj-0.3.1-py3-none-any.whl`) adım adım kurulum (Windows, macOS, Linux), sık
 kullanılan seçenekler ve sorun giderme: `KURULUM.md`. Paketi kaynaktan üretmek için: `otodj/`
 klasöründe `pip wheel --no-deps -w dist .`
 
@@ -129,6 +129,15 @@ dosyasındaki okumalardan gelir.
   denenir. Bağımsız bir izleyiciyle (beat_this) 21 güvenilir gerçek parçada 21/21 doğru karar
   verdi. Eski oran ölçütü 17/21'di; arka vuruşta güçlü bas olan parçalarda yanılıyordu.
   Ayrıntılar: `arastirma/bagimsiz-vurus-karsilastirmasi.md`.
+- **Arka vuruşla yarım vuruş denetimi (analiz 10).** Bas davulu kuralı dört-dörtlük varsayar.
+  Davulu senkoplu bir rock parçasında ve arka vuruşta güçlü bas çalan bir eurodance parçasında
+  yanıldı; ikisinde de ızgara yarım vuruş kaymıştı. Trampet/çırpma 2. ve 4. vuruştadır. Bu yüzden
+  ızgaranın son hâlinde ve yarım vuruş kaydırılmışında arka vuruş ölçütüne bakılır. Kaydırılmışta
+  iki arka vuruş da belirginse (oran ≥ 1,1 ve mevcuttan yüksek) ve karşıtlık mevcuttakinin en az
+  3 katıysa ızgara kaydırılır. 36 gerçek parçada yalnız bu iki parçada devreye girdi; beat_this ile
+  uyum 0,00 → 0,97 ve 0,03 → 0,94 oldu. Öteki 34 parçanın ızgarası, ölçü ve cümle başı birebir aynı
+  kaldı. Eski hâliyle bu parçalarla yapılan uzun karışımlarda gerçek vuruşların %79'u ve %100'ü
+  yarım vuruş ayrı düşüyordu ("dıgıdık"); düzeltmeden sonra %84'ü ve %100'ü 1/8 vuruş içinde.
 - **Ölçü başı (downbeat).** Önce arka vuruşa bakılır: vurmalı bileşenin 2–8 kHz zarfında el çırpma
   ya da trampet 2. ve 4. vuruşta belirginse, ölçü başı tek/çift sınıfı buradan belirlenir. Bu,
   iki arka vuruşun ikisi de ölçü başı adaylarından en az 1,25 kat güçlüyse uygulanır; böylece
@@ -231,7 +240,7 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
 
 ## Test sonuçları
 
-`pytest` ile 71 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
+`pytest` ile 73 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
 yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor. Gerçek müzikle
 yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks) ayrıca
 `arastirma/gercek-muzik-denemesi.md` dosyasında anlatılıyor.
@@ -268,9 +277,14 @@ yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks)
   önce −101 ms hiza farkı ölçüldü; esnetme düzeltmelerinden sonra (bkz. `arastirma/kalite-denetimi.md`)
   aynı geçiş +1,4 ms ölçülüyor, ama dinlenerek doğrulanmadı. Ritim güvenine göre eko/kısa geçişe
   düşme henüz yok.
-- Arka vuruştaki bas notasının atağı bas davulunki kadar keskinse yarım vuruş denetimi yanılabilir.
-  Sentetik denemede davula eşit güçte, ~10–20 ms ataklı bas yanılttı. 26 gerçek parçada
-  görülmedi.
+- Arka vuruştaki bas notasının atağı bas davulunki kadar keskinse ya da davul senkopluysa bas
+  davulu kuralı yanılabilir. Bunu 2. ve 4. vuruştaki trampet/çırpma düzeltir (analiz 10); trampeti
+  zayıf ya da hiç olmayan parçalarda bu yedek de çalışmaz. 36 gerçek parçada 2 parça bu yüzden
+  yanılmıştı ve ikisi de düzeltildi.
+- **Yarım ölçü (2 vuruş) belirsizliği**: trampet 2 ve 4'te olduğu için tek/çift sınıfı doğru çıkar,
+  ama ölçü başı 1. mi 3. mü, buna akor ve enerji değişimleriyle karar verilir. Rock gibi türlerde
+  bu zayıf kalabilir (yukarıdaki rock parçasında beat_this ile uyuşmuyor; hangisinin doğru olduğu
+  ölçümle ayrılamadı).
 - **Ton tahmini** hataya açıktır. Bu yalnız bu programın sorunu değildir: Gebhardt (2016), Traktor'ün
   tonunun uzmanla 20 parçanın yalnız 6'sında (%30) uyuştuğunu bulmuştur. Mümkünse ton etiketi kullanın.
 - **Ölçü ve cümle başı** sezgiseldir. Arka vuruş ölçütüyle tek/çift sınıfı çoğunlukla doğru

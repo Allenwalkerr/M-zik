@@ -11,7 +11,7 @@ import numpy as np
 
 from . import audio_io, camelot
 
-ANALYSIS_VERSION = 9
+ANALYSIS_VERSION = 10
 SR_A = 22050          # analiz örnekleme hızı
 HOP = 256             # vuruş takibi için (11.6 ms)
 HOP_FINE = 32         # faz inceltme için (1.45 ms)
@@ -297,6 +297,31 @@ def _z(x):
 
 
 BACKBEAT_ORAN = 1.25   # iki arka vuruş da ölçü başı adaylarından en az bu kadar güçlü olmalı
+
+
+YARIM_ORAN = 1.1      # yarım vuruş kaydırılmış ızgarada iki arka vuruş da adaylardan bu kadar güçlü
+YARIM_S = 0.1         # ve arka vuruş karşıtlığı |s| en az bu kadar
+YARIM_KAT = 3.0       # ve mevcut ızgaradaki |s|'nin en az bu katı
+
+
+def backbeat_shift(bb: tuple[float, float], bbh: tuple[float, float]) -> bool:
+    """Arka vuruş ipucuyla yarım vuruş düzeltmesi.
+
+    bb: mevcut ızgarada backbeat(), bbh: yarım vuruş kaydırılmış ızgarada. Trampet/çırpma 2 ve 4'te
+    çalar. Kaydırılmış ızgarada iki arka vuruş da belirgin (oran >= YARIM_ORAN ve mevcut orandan
+    büyük) ve karşıtlık mevcut ızgaradakinin en az YARIM_KAT katıysa ızgara yarım vuruş kaymıştır.
+    Bas davulu kuralı (offbeat_fix) dört-dörtlük varsayar; davulu senkoplu rock'ta ya da arka vuruşta
+    güçlü bas çalan eurodance'te yanılabiliyor. 36 gerçek parçada bu ölçüt yalnız beat_this'in yarım
+    vuruş kaymış bulduğu 2 parçada devreye girdi (karşıtlık oranı 5,8 ve 10,6; oran 1,27 ve 1,20).
+    Öteki 34 parçanın hiçbiri koşulların hepsini sağlamadı: karşıtlık oranı 3'ü geçen 4 parçada
+    kaydırılmış ızgaranın oranı < 1,1 ya da |s| < 0,1 idi (bkz. arastirma/bagimsiz-vurus-karsilastirmasi.md)."""
+    s0, r0 = bb
+    sh, rh = bbh
+    if not (np.isfinite(sh) and np.isfinite(rh)):
+        return False
+    s0 = abs(s0) if np.isfinite(s0) else 0.0
+    r0 = r0 if np.isfinite(r0) else 0.0
+    return bool(rh >= YARIM_ORAN and rh > r0 and abs(sh) >= YARIM_S and abs(sh) >= YARIM_KAT * s0)
 
 
 def downbeat_phase(chroma_b: np.ndarray, low_db: np.ndarray, rms_db: np.ndarray, active,
@@ -635,18 +660,22 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
     if shifted:
         beats = refine_phase(beats, env_full, env_low, hop_s)
     env_comb = env_full / (env_full.max() + 1e-9) + env_low / (env_low.max() + 1e-9)
-    beats = refine_grid(beats, env_comb, hop_s, kind)
-    beats = beats + ONSET_BIAS
-    if kind == "sabit" and len(beats) > 2:
-        # katlama sonrası yeniden doğrusal ızgara (sayısal düzgünlük)
-        k = np.arange(len(beats))
-        b, a = np.polyfit(k, beats, 1)
-        beats = a + b * k
-    beats = beats[(beats >= 0) & (beats < dur)]
-    if len(beats) < 8:
-        raise RuntimeError("yeterli vuruş bulunamadı (ritimsiz ya da çok kısa parça)")
-    period = float(np.median(np.diff(beats)))
-    bpm = 60.0 / period
+
+    def _bitir(b):
+        b = refine_grid(b, env_comb, hop_s, kind)
+        b = b + ONSET_BIAS
+        if kind == "sabit" and len(b) > 2:
+            # katlama sonrası yeniden doğrusal ızgara (sayısal düzgünlük)
+            k = np.arange(len(b))
+            e, a = np.polyfit(k, b, 1)
+            b = a + e * k
+        b = b[(b >= 0) & (b < dur)]
+        if len(b) < 8:
+            raise RuntimeError("yeterli vuruş bulunamadı (ritimsiz ya da çok kısa parça)")
+        return b
+
+    beats_ham = beats
+    beats = _bitir(beats)
 
     # 3) öznitelikler
     chroma = librosa.feature.chroma_cqt(y=yh, sr=SR_A, hop_length=HOP_FEAT, norm=None)
@@ -664,22 +693,38 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
                                 for f0, f1 in ((0, 150), (150, 400), (400, 1000), (1000, 2500),
                                                (2500, 5000), (5000, 12000))]))
 
-    chroma_b = beat_sync(chroma, ft, beats)
-    rms_db = 20 * np.log10(beat_sync(rms, ft, beats)[:, 0] + 1e-6)
-    low_db = 10 * np.log10(beat_sync(low, ft, beats)[:, 0] + 1e-9)
-    hf_db = 10 * np.log10(beat_sync(high, ft, beats)[:, 0] + 1e-9)
-    bands_b = beat_sync(bands, ft, beats)
-    hf_on = np.zeros(len(beats))
-    hf_on[1:] = np.maximum(0, np.diff(hf_db))
+    def _vurus_oznitelikleri(beats):
+        chroma_b = beat_sync(chroma, ft, beats)
+        rms_db = 20 * np.log10(beat_sync(rms, ft, beats)[:, 0] + 1e-6)
+        low_db = 10 * np.log10(beat_sync(low, ft, beats)[:, 0] + 1e-9)
+        hf_db = 10 * np.log10(beat_sync(high, ft, beats)[:, 0] + 1e-9)
+        bands_b = beat_sync(bands, ft, beats)
+        hf_on = np.zeros(len(beats))
+        hf_on[1:] = np.maximum(0, np.diff(hf_db))
+        thr = np.percentile(rms_db, 95) - 24.0   # etkin (müzik çalan) vuruşlar
+        active = rms_db > thr
+        return chroma_b, rms_db, low_db, bands_b, hf_on, active
 
-    thr = np.percentile(rms_db, 95) - 24.0   # etkin (müzik çalan) vuruşlar
-    active = rms_db > thr
+    chroma_b, rms_db, low_db, bands_b, hf_on, active = _vurus_oznitelikleri(beats)
+    bb = backbeat(hf_perc, beats, active)
+    # arka vuruş (2 ve 4) yarım vuruş kaydırılmış ızgaradaysa düzelt (bas davulu kuralının yanıldığı türler)
+    bbh = backbeat(hf_perc, beats + float(np.median(np.diff(beats))) / 2, active)
+    if backbeat_shift(bb, bbh):
+        p_ham = float(np.median(np.diff(beats_ham)))
+        b = beats_ham + p_ham / 2
+        if beats_ham[0] - p_ham / 2 >= 0:
+            b = np.concatenate([[beats_ham[0] - p_ham / 2], b])
+        beats = _bitir(refine_phase(b, env_full, env_low, hop_s))
+        shifted = not shifted
+        evre["kural"] = "arka_vurus"
+        chroma_b, rms_db, low_db, bands_b, hf_on, active = _vurus_oznitelikleri(beats)
+        bb = backbeat(hf_perc, beats, active)
+    del hf_perc
+    period = float(np.median(np.diff(beats)))
+    bpm = 60.0 / period
     act_idx = np.flatnonzero(active)
     start_beat = int(act_idx[0]) if len(act_idx) else 0
     end_beat = int(act_idx[-1]) if len(act_idx) else len(beats) - 1
-
-    bb = backbeat(hf_perc, beats, active)
-    del hf_perc
     db = downbeat_phase(chroma_b, low_db, rms_db, active, bb)
     cn = chroma_b / (chroma_b.sum(axis=1, keepdims=True) + 1e-9)
     nov = novelty_curve(np.hstack([bands_b, cn * 3]))

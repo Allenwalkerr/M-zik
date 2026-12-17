@@ -186,6 +186,62 @@ yazılıyor.
   ms'den +8 ms'ye iner. Kick bandına göre ise −14,5 ms'den +5 ms'ye iner. Bu bir hesap; miks
   yeniden üretilmedi.
 
+### Arka vuruş ipucu: senkoplu davul ve arka vuruştaki bas (analiz 10)
+
+Bas davulu kuralı dört-dörtlük varsayar: bas davulu her vuruştadır. Ayrı bir 10 parçalık deneme
+kümesinde (rock, eurodance, phonk, pop; telifli, depoya konmadı) bu varsayım iki parçada çöktü.
+beat_this'e göre iki parçada da otodj ızgarası yarım vuruş kaymıştı (otodj vuruşlarının %97'si ve
+%94'ü beat_this vuruşlarının tam ortasında):
+- **Rock parçası, 98 BPM.** Davul senkoplu: bas davulu çoğu zaman "ve"lerde. Katlanmış bas yükselişi
+  vuruşun ortasını gösterdi (evre 0,505) ve kural ızgarayı davula kaydırdı.
+- **Eurodance parçası, 134 BPM.** Bas notaları arka vuruşta ve güçlü; bas davulu bandında vuruş ile
+  arka vuruş neredeyse eşit (katlanmış vurmalı atak 0,93 / 1,00).
+
+Hangi ızgaranın doğru olduğu iki ayrı fiziksel ölçümle sınandı:
+- **Bant katlaması.** Vurmalı (HPSS) bileşenin bantlardaki atak gücü vuruş içi evreye katlandı. Rock
+  parçasında trampet gövdesi (150–400 Hz), 2–8 kHz ve armonik bas başlangıçları beat_this
+  ızgarasında evre 0'da, otodj ızgarasında evre ½'deydi.
+- **İki vuruşluk katlama.** Trampet/çırpma yalnız 2 ve 4'te çaldığı için iki vuruşluk döngüde tek
+  taraflı bir tepe verir. Bu tepe beat_this ızgarasında vuruşta (evre 0,94 ve 0,88), otodj
+  ızgarasında vuruşun ortasındaydı (0,44 ve 0,38). Katlamada ataklar, STFT penceresi yüzünden
+  gerçek andan biraz önce görünür.
+
+Yeni ölçüt aynı `backbeat()` ölçütünü iki ızgarada karşılaştırır: son ızgarada (s₀, oran₀) ve yarım
+vuruş kaydırılmışında (sₕ, oranₕ). Ölçüt ±0,12 vuruş penceresiyle çalıştığı için arka vuruştaki
+hi-hat'ler ölçüyü etkilemez. Kaydırma koşulu:
+
+- oranₕ ≥ 1,1 ve oranₕ > oran₀ (kaydırılmışta iki arka vuruş da belirgin),
+- |sₕ| ≥ 0,1 ve |sₕ| ≥ 3·|s₀| (karşıtlık mevcut ızgaradakinin en az 3 katı).
+
+36 parçadaki değerler (26 CC parçası ve iki 5'lik deneme kümesi; beat_this ilişkisi analiz 9'a göre):
+
+| | Kaydırılması gereken 2 parça | Öteki 34 parça |
+|---|---|---|
+| \|sₕ\| / \|s₀\| | 5,8 ve 10,6 | 4 parçada > 3 (3,75–20); bunların oranₕ'si < 1,1 ya da \|sₕ\| < 0,1 |
+| oranₕ | 1,27 ve 1,20 | oranₕ ≥ 1,1 olan 6 parçada \|sₕ\|/\|s₀\| ≤ 1,74 |
+| Karar | 2/2 kaydırıldı | 0/34 kaydırıldı |
+
+İlk taslakta "mevcut ızgarada belirgin arka vuruş yoksa (oran₀ < 1,25)" koşulu vardı. Sentetik bir
+rock ritminde (bas davulu yalnız "ve"lerde, trampet 2 ve 4'te) bu koşul kuralı engelledi: yanlış
+ızgarada bas davulunun "tık" sesi de iki vuruşta bir tekrarlıyor ve oran₀ = 1,34 çıkıyordu. Koşul,
+iki ızgaranın doğrudan karşılaştırılmasıyla değiştirildi. Sentetik ritim artık 0,9 ms hatayla doğru
+ızgarada bitiyor; eski sürüm yarım vuruş (300 ms) kayıktı. Bu ritim kalıcı bir test oldu.
+
+**Sonuç (analiz 10):** 36 parçanın 34'ünde ızgara, ölçü başı ve cümle başı analiz 9 ile birebir aynı
+(vuruşlar 0,1 ms içinde). Değişen iki parçada beat_this vuruş uyumu 0,00 → 0,97 ve 0,03 → 0,94.
+Bu parçalarla yapılan miksler, beat_this'in kaynaktaki vuruşları planın zaman eşlemesiyle miks
+zamanına taşınarak denetlendi:
+- **Uzun karışımlar.** Eski hâlinde iki geçişte vuruşların %79'u ve %100'ü yarım vuruş ayrı
+  düşüyordu. Düzeltmeden sonra %84'ü ve %100'ü 1/8 vuruş içinde (medyan −6,8 ve +5,7 ms).
+- **Drop geçişleri.** Drop, çıkan parçanın gerçek ızgarasına göre eskiden +222…+278 ms
+  (yaklaşık yarım vuruş) yanlış düşüyordu. Şimdi −33…+31 ms; ±31 ms'lik iki geçişte çıkan
+  parçanın son ölçüleri break ya da outro.
+
+Kalan sorun: rock parçasında ölçü başı beat_this'ten yarım ölçü (2 vuruş) farklı. Trampet 2 ve 4'te
+olduğu için tek/çift sınıfı doğru (otodj ölçüsünde trampet 2. ve 4. konumda). Ama 1. ile 3. vuruş
+arasında hangisinin ölçü başı olduğu, bölüm girişleri karışık konumlarda olduğu için ölçümle
+ayrılamadı.
+
 ## 2. Ölçü başı (downbeat)
 
 ### Bulgu
@@ -315,7 +371,15 @@ yanılabilir; o zaman en dik yükseliş bas notasınındır. Sentetik taramada i
 - Davuldan %40 güçlü bas, 30 ms'ye kadar atakla.
 
 30 ms atak eşit güçte, 50 ms atak güçlü basta yanıltmadı. 26 gerçek parçada böyle bir durum
-görülmedi.
+görülmedi. Sonradan eklenen 10 parçalık kümede iki parça yanılttı (yukarıda, analiz 10); bunları
+arka vuruş ipucu düzeltiyor.
+
+Analiz 10 ile iki test eklendi (73 test, hepsi geçiyor):
+- **Arka vuruşla yarım vuruş kararı.** Trampet 2 ve 4'te: doğru ızgaraya dokunmuyor, yarım vuruş
+  kaymışı kaydırıyor. Yarım tempo (trampet yalnız 3'te) ve trampetsiz parçada karar vermiyor.
+- **Senkoplu davul (uçtan uca).** Bas davulu yalnız "ve"lerde, trampet 2 ve 4'te, 100 BPM.
+  `analyze_signal` kuralı "arka_vurus" olarak bildiriyor, vuruş hatası < 5 ms, ölçü başı tek/çift
+  sınıfı doğru.
 
 ## Yeniden üretme
 
