@@ -259,6 +259,37 @@ def measure_alignment(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: 
     return float((lags[k] + off) * hop / sr2 * 1000.0)
 
 
+HIZA_MIN_MS = 8.0   # altı ölçüm gürültüsü: kusursuz sentetik parçalarda ölçüm 5,8 ms'ye kadar okudu
+
+
+def alignment_fix_ms(lag_ms: float | None, tempo: float) -> float:
+    """measure_alignment sonucundan B'ye uygulanacak kaydırma (ms; negatif = öne al).
+
+    Izgara sabit tempoyla oturtulur; ama bazı kayıtlarda (kurgulanmış video sürümleri, canlı
+    çalım) vuruşlar bölümden bölüme birkaç on ms kayar ve bir geçiş bölgesinde iki parçanın
+    atakları ayrı düşer. Ölçülen fark HIZA_MIN_MS ile 1/8 vuruş arasındaysa düzeltilir. Üstü
+    güvenilmez sayılır: ölçüm ±1/4 vuruş içinde arar ve belirsiz ritimli bir parçada (Let's Fly)
+    +101,8 ms gibi bağımsız ölçümle (+0,6 ms) çelişen sonuçlar verdi. Bağımsız atak ölçümüyle
+    uyuştuğu görülen durumlar: +37,7 / +38,6 ms ve -19,6 / -11,6 ms."""
+    if lag_ms is None or not np.isfinite(lag_ms) or not tempo:
+        return 0.0
+    if HIZA_MIN_MS <= abs(lag_ms) <= 60000.0 / tempo / 8:
+        return -float(lag_ms)
+    return 0.0
+
+
+def _shift_from(plans: list[TrackPlan], trans: list[Transition], k: int, dt: float):
+    """k. parçayı ve sonrasını (geçişleriyle birlikte) dt saniye kaydır."""
+    for p in plans[k:]:
+        p.out_start += dt
+        p.out_end += dt
+        p.out_beats = p.out_beats + dt
+    for tr in trans[k:]:
+        tr.t0 += dt
+        tr.t_swap += dt
+        tr.t1 += dt
+
+
 def _stretch_one(p: TrackPlan, sr: int, method: str, target_lufs: float) -> np.ndarray:
     t = p.track
     y = audio_io.load(t["path"], sr)
@@ -310,7 +341,13 @@ def render_mix(plans: list[TrackPlan], trans: list[Transition], sr: int, method:
                 pA = plans[k - 1]
                 tail = None
                 if tr.kind == "karisim":
-                    tr.lag_ms = measure_alignment(prev_y, pA, yk, p, tr, sr)
+                    lag = measure_alignment(prev_y, pA, yk, p, tr, sr)
+                    fix = alignment_fix_ms(lag, tr.tempo)
+                    if fix:
+                        _shift_from(plans, trans, k, fix / 1000.0)
+                        tr.lag_fix_ms = fix
+                        lag = measure_alignment(prev_y, pA, yk, p, tr, sr)
+                    tr.lag_ms = lag
                     apply_blend(prev_y, pA, yk, p, tr, sr, bands)
                 else:
                     tail, t_tail = apply_echo(prev_y, pA, yk, p, tr, sr, bands)

@@ -52,7 +52,7 @@ otodj --help
 Kurmadan da çalıştırabilirsiniz: `pip install -r requirements.txt`, ardından `otodj/` klasöründe
 `python -m otodj ...`.
 
-Hazır paketle (`otodj-0.2.0-py3-none-any.whl`) adım adım kurulum (Windows, macOS, Linux), sık
+Hazır paketle (`otodj-0.2.1-py3-none-any.whl`) adım adım kurulum (Windows, macOS, Linux), sık
 kullanılan seçenekler ve sorun giderme: `KURULUM.md`. Paketi kaynaktan üretmek için: `otodj/`
 klasöründe `pip wheel --no-deps -w dist .`
 
@@ -189,13 +189,18 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
   inecek kadar kısılıp yeniden kodlanır. Örnek: 61 dakikalık gerçek miksde MP3 −0,49 dB, Opus
   −0,75 dB kısıldı. Opus 48 kHz'e soxr ile örneklenir. Biçimler paralel kodlanır.
 - **Kalite denetimi.** Her karışım geçişinde iki parçanın başlangıç zarfları çapraz ilintilenir ve
-  hiza farkı milisaniye olarak `tracklist.txt`'ye yazılır. Bu ölçüm ±¼ vuruş içinde arar; yalnız
-  küçük kaymaları (birkaç ms) yakalar. Yarım vuruşluk bir hatayı göremez: on altılık hi-hat'ler her
+  hiza farkı milisaniye olarak `tracklist.txt`'ye yazılır. Fark 8 ms ile ⅛ vuruş arasındaysa
+  **düzeltilir**: gelen parça ve sonrası o kadar kaydırılır, kalan fark yeniden ölçülür. Bu,
+  vuruşları bölümden bölüme birkaç on ms kayan kayıtlar (ör. kurgulanmış video sürümleri) içindir.
+  Bir denemede 155 → 165 BPM'lik bir geçişte ataklar 38 ms ayrı düşüyordu (bağımsız atak ölçümü
+  +38,6 ms, otodj +37,7 ms). Düzeltmeden sonra kalan −0,2 ms. ⅛ vuruşun üstü güvenilmez sayılır ve
+  düzeltilmez: belirsiz ritimli bir parçada ölçüm +101,8 ms okudu, bağımsız ölçüm ise +0,6 ms. Bu
+  ölçüm ±¼ vuruş içinde arar; yarım vuruşluk bir hatayı göremez, çünkü on altılık hi-hat'ler her
   çeyrekte tepe ürettiği için böyle bir hata sıfıra yakın okunur.
 
 ## Test sonuçları
 
-`pytest` ile 56 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
+`pytest` ile 58 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
 yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor. Gerçek müzikle
 yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks) ayrıca
 `arastirma/gercek-muzik-denemesi.md` dosyasında anlatılıyor.

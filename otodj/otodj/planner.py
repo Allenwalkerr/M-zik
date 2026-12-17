@@ -24,7 +24,8 @@ class Transition:
     t0: float = 0.0           # çıkış zamanında başlangıç (s)
     t_swap: float = 0.0       # bas takası anı (s)
     t1: float = 0.0           # bitiş (s)
-    lag_ms: float | None = None
+    lag_ms: float | None = None   # esnetme sonrası ölçülen hiza farkı (düzeltmeden sonra kalan)
+    lag_fix_ms: float = 0.0       # hiza düzeltmesi: B ve sonraki parçalar bu kadar kaydırıldı
 
 
 @dataclass

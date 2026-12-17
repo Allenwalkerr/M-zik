@@ -52,6 +52,9 @@ def write_reports(out_dir: Path, mix_name: str, plans, trans, energies, duration
             tr = trans[k]
             if tr.kind == "karisim":
                 lag = f", ölçülen hiza farkı {tr.lag_ms:+.1f} ms" if tr.lag_ms is not None else ""
+                if tr.lag_fix_ms:
+                    lag = (f", ölçülen hiza farkı {-tr.lag_fix_ms:+.1f} ms düzeltildi"
+                           + (f" (kalan {tr.lag_ms:+.1f} ms)" if tr.lag_ms is not None else ""))
                 lines.append(f"{'':>15}↳ geçiş: karışım {tr.length} vuruş ({tr.length // 4} ölçü), "
                              f"{fmt_time(tr.t0)}–{fmt_time(tr.t1)}, bas takası {fmt_time(tr.t_swap)}, "
                              f"rahatsızlık L={tr.discomfort:.3f}{lag}")
@@ -99,7 +102,7 @@ def write_reports(out_dir: Path, mix_name: str, plans, trans, energies, duration
         "transitions": [{
             "kind": tr.kind, "a_out_beat": tr.a_out, "b_in_beat": tr.b_in, "length_beats": tr.length,
             "tempo": tr.tempo, "discomfort": tr.discomfort, "t0": tr.t0, "t_swap": tr.t_swap, "t1": tr.t1,
-            "lag_ms": tr.lag_ms,
+            "lag_ms": tr.lag_ms, "lag_fix_ms": tr.lag_fix_ms,
         } for tr in trans],
     }
     (out_dir / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")

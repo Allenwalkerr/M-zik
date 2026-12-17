@@ -184,3 +184,31 @@ def test_esnetme_ses_yuksekligini_korur(tmp_path, method):
                              out_start=0.0, out_end=dur * 1.04)
     z = render._stretch_one(plan, SR, method, -14.0)
     assert abs(analysis.integrated_loudness(z, SR) + 14.0) < 0.1, method
+
+
+def test_hiza_duzeltmesi_esikleri():
+    assert render.alignment_fix_ms(5.0, 124.0) == 0.0             # ölçüm gürültüsü
+    assert render.alignment_fix_ms(37.7, 160.6) == -37.7           # 1/8 vuruş = 46,7 ms
+    assert render.alignment_fix_ms(-19.6, 123.0) == 19.6
+    assert render.alignment_fix_ms(101.8, 118.4) == 0.0            # güvenilmez (1/8 vuruş = 63 ms)
+    assert render.alignment_fix_ms(None, 124.0) == 0.0
+
+
+def test_hiza_duzeltmesi(tmp_path):
+    # B'nin ızgarası sesinden 25 ms geç (gerçek kayıtlarda bölümden bölüme kayan zamanlama gibi):
+    # plan B'yi 25 ms erken koyar; render bunu ölçüp B'yi ve sonrasını kaydırmalı
+    tracks, truths = _make_set(tmp_path, [(124.0, 9, "minor"), (125.0, 4, "minor"), (124.5, 0, "major")])
+    tracks[1] = dict(tracks[1])
+    tracks[1]["beats"] = [b + 0.025 for b in tracks[1]["beats"]]
+    plans, trans = planner.plan_mix(tracks, overlap=64, log=lambda *a: None)
+    assert [t.kind for t in trans] == ["karisim", "karisim"]
+    t0_before = trans[1].t0
+    mix, _ = render.render_mix(plans, trans, SR, "resample", log=lambda *a: None)
+    assert trans[0].lag_fix_ms == pytest.approx(25.0, abs=4.0)
+    assert abs(trans[0].lag_ms) < 4.0
+    # B ve sonrası birlikte kaydı; B'nin ızgarası parça boyunca kayık olduğundan B -> C geçişinde
+    # bu kez C ters yönde düzeltilir (C, A'ya göre planlandığı yere döner)
+    assert trans[1].t0 - t0_before == pytest.approx(trans[0].lag_fix_ms / 1000, abs=1e-9)
+    assert trans[1].lag_fix_ms == pytest.approx(-25.0, abs=4.0)
+    assert abs(trans[1].lag_ms) < 4.0
+    assert abs(mix.shape[1] / SR - plans[-1].out_end) < 0.05

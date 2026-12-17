@@ -158,8 +158,33 @@ Eski miks (analiz 7) üç yoldan incelendi:
 `render.measure_alignment` iki parçanın tam bant başlangıç zarflarını ±P/4 içinde çapraz
 ilintiliyor. On altılık hi-hat'ler her çeyrek vuruşta bir tepe ürettiği için yarım vuruşluk bir
 hata bu pencerede sıfıra yakın bir gecikme gibi görünür. Eski miksin `tracklist.txt`'sinde
-çakışan dört geçiş (6, 8, 9, 11) −0,5 / −0,8 / +0,1 / +0,2 ms okunuyordu. Bu ölçüm yalnız küçük kaymaları (birkaç
-ms) yakalamak içindir; vuruş fazının doğruluğunu kanıtlamaz.
+çakışan dört geçiş (6, 8, 9, 11) −0,5 / −0,8 / +0,1 / +0,2 ms okunuyordu. Bu ölçüm yalnız
+küçük kaymaları yakalamak içindir; vuruş fazının doğruluğunu kanıtlamaz.
+
+### Küçük kaymaların düzeltilmesi (0.2.1)
+
+Ölçümün güvenilirliği bağımsız bir yöntemle sınandı. Kaynak dosyalarda, geçişte kullanılan her
+vuruşun ±¼ vuruş çevresindeki tam bant spektral akı tepesinin ızgaraya göre konumu bulundu. İki
+parçanın medyanları farkı esnetme oranıyla miks zamanına çevrildi. Sonuçlar:
+- 12 parçalık miksin 11 geçişinin 8'inde iki ölçüm 0–4,5 ms içinde uyuştu.
+- 3. geçişte iki ölçüm de aynı yönde: otodj −19,6, bağımsız ölçüm −11,6 ms (kick bandı −14,5).
+- İki geçişte ölçümler çelişti:
+  - 1. geçiş (belirsiz ritimli Let's Fly): otodj +101,8, bağımsız ölçüm +0,6 ms.
+  - 11. geçiş: bağımsız ölçüm güvenilmez. Plaisir'in outro'sunda net atak yok.
+- Ayrı bir 5 parçalık denemede 155 BPM'lik bir parçanın (YouTube'dan alınmış, vuruşları bölümden
+  bölüme 25–50 ms kayan bir sürüm) 165 BPM'lik bir parçaya geçişinde iki ölçüm de ~38 ms buldu
+  (+37,7 / +38,6).
+
+Bu yüzden 0.2.1'de ölçülen fark 8 ms ile ⅛ vuruş arasındaysa gelen parça ve sonrası o kadar
+kaydırılıyor (`render.alignment_fix_ms`). Kalan fark yeniden ölçülüp `tracklist.txt`'ye
+yazılıyor.
+- **Alt sınır:** Kusursuz sentetik parçalarda ölçüm 5,8 ms'ye kadar okuyordu; 8 ms bu gürültünün
+  üstünde.
+- **Üst sınır:** Let's Fly'daki gibi güvenilmez sonuçları dışarıda bırakıyor.
+- **Sonuç:** 5 parçalık denemede 38 ms'lik geçiş "+37,7 ms düzeltildi (kalan −0,2 ms)" oldu.
+  12 parçalık mikste bu kural yalnız 3. geçişi değiştirirdi. Bağımsız ölçüme göre fark −11,6
+  ms'den +8 ms'ye iner. Kick bandına göre ise −14,5 ms'den +5 ms'ye iner. Bu bir hesap; miks
+  yeniden üretilmedi.
 
 ## 2. Ölçü başı (downbeat)
 
@@ -269,7 +294,7 @@ Aynı 12 parça analiz 8 ile yeniden mikslendi (61:08, FLAC + Opus 160). Sıra d
 
 ## Testler
 
-Testler 51'den 56'ya çıktı; 56'sı da geçiyor.
+Testler 51'den 58'e çıktı; 58'i de geçiyor.
 - **Arka vuruşa kanmayan bas evresi.** Her vuruşta keskin ataklı bas davul, her arka vuruşta
   davul kadar güçlü, 30 ms ataklı bas notası kullanıldı. Evre doğru ızgarada ≈ 0, yarım vuruş
   kaymış ızgarada ≈ 0,5 çıkıyor.
@@ -279,6 +304,8 @@ Testler 51'den 56'ya çıktı; 56'sı da geçiyor.
   Bir vuruş kaydırınca işaret dönüyor. Yarım tempo (trampet yalnız 3'te) eşiğin altında kalıyor.
 - **Ölçü başı tek/çift sınırlaması.** Enerji 2. vuruşta en güçlüyken eski ölçüt faz 1'i seçiyor;
   arka vuruş belirginse 0'ı seçiyor, belirsizse eski davranış sürüyor.
+- **Hiza düzeltmesi (2 test).** Eşikler sınanıyor. Ayrıca bir parçanın ızgarası 25 ms bozuluyor: düzeltme
+  her iki geçişte de ±25 ms buluyor ve kalan fark 4 ms'nin altında kalıyor.
 - **Windows'ta yönlendirilen çıktı.** cp1254 kod sayfasında "✓" yüzünden çökmüyor. Bu ayrı bir
   düzeltme: `otodj analiz . > log.txt` UnicodeEncodeError veriyordu.
 
