@@ -100,3 +100,20 @@ def test_sinirlayici():
     y = render.limiter(x, SR, ceiling_db=-1.0)
     assert np.max(np.abs(y)) <= 10 ** (-1 / 20) + 1e-6
     assert np.max(np.abs(y)) > 0.85
+
+
+def test_gercek_tepe_sinirlayici():
+    # fs/4'te 45° fazlı sinüs: örnekler ±0.707·A'da, gerçek tepe A (örnekler arasında)
+    n = SR
+    t = np.arange(n)
+    x = np.vstack([np.sin(2 * np.pi * t / 4 + np.pi / 4)] * 2).astype(np.float32)
+    assert 20 * np.log10(np.abs(x).max()) < -2.9            # örnek tepe ≈ -3 dBFS
+    assert render.true_peak_db(x) > -0.1                      # gerçek tepe ≈ 0 dBTP
+    stats = {}
+    y = render.limiter(x.copy(), SR, ceiling_db=-1.0, stats=stats)
+    assert render.true_peak_db(y) <= -1.0 + 1e-3
+    assert render.true_peak_db(y) > -1.6                      # gereksiz fazla kısmamalı
+    assert abs(stats["true_peak_db"] - render.true_peak_db(y)) < 0.01
+    # yalnız örnek tepeye bakan eski kip bu sinyale dokunmaz
+    z = render.limiter(x.copy(), SR, ceiling_db=-1.0, true_peak=False)
+    assert np.allclose(z, x)

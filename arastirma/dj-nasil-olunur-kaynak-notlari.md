@@ -253,3 +253,16 @@ Sentetik test sonuçları:
 - Ton tam isabet 6/16 ile 14/24 arasında.
 
 Gerçek şarkılarla henüz denenmedi.
+
+## H. Opus ve piyasa taraması (17 Aralık 2026, 3. tur)
+
+Kullanıcı isteği: "Opus müzik dosyaları yapsak daha iyi olmaz mı kalite bakımından … piyasada ve GitHub'da olan otomatik DJ programlarına bak."
+
+- Biçim kararı ve ölçümler: `opus-ve-ses-bicimleri.md`.
+  - Girdi: en iyi özgün dosya kullanılmalı; MP3 → Opus dönüştürme kuşak kaybı ekler.
+  - Çıktı: varsayılan artık FLAC + MP3. Opus isteğe bağlı (160 kbps, 48 kHz, soxr).
+  - Sınırlayıcı gerçek tepe (dBTP) tabanlı oldu. Kayıplı kopyalar çözülüp ölçülüyor.
+- Ticari ürünler, GitHub projeleri ve akademik çalışmaların karşılaştırması: `otomatik-dj-yazilimlari.md`.
+- Testte bulunan hata: vuruş ızgarası, kayıplı kodlamadaki küçük değişikliklerle kayabiliyordu.
+  Zarf katlamalı (comb) sabit tempo tahminiyle düzeltildi. 16 sentetik parçada BPM hatası en çok
+  0,0002, faz hatası en çok 0,11 ms.

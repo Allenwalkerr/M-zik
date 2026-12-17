@@ -7,6 +7,7 @@ from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
 from scipy.signal import butter, sosfiltfilt
 
 from . import audio_io, stretch
+from .peaks import _TP_PAD, true_peak_db, true_peak_env  # noqa: F401 (render.true_peak_db dışa açık)
 from .planner import TrackPlan, Transition
 
 LOW_HZ = 200.0
@@ -121,14 +122,20 @@ def apply_echo(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: int, ba
 
 
 def limiter(x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: float = 5.0,
-            release_ms: float = 120.0, block: int = 32) -> np.ndarray:
-    """İleri bakışlı tepe sınırlayıcı (yerinde çalışır, |çıkış| <= tavan garanti).
+            release_ms: float = 120.0, block: int = 32, true_peak: bool = True,
+            stats: dict | None = None) -> np.ndarray:
+    """İleri bakışlı tepe sınırlayıcı (yerinde çalışır).
 
     Kazanç 32 örneklik bloklarda hesaplanır: g = min(1, c / komşu blokların tepesi),
     tek kutuplu serbest bırakma, ardından aynı pencereyle min-süzgeç + kayan ortalama
     (ortalama, merkezdeki ham kazancı aşamaz). Örnek düzeyinde doğrusal ara değer,
     üç komşunun en küçüğüyle sınırlanmış blok kazançları arasında yapılır; böylece
     her örnekte g <= c/|x| korunur. Bellek: blok sayısı kadar (sinyal boyunun 1/32'si).
+
+    true_peak=True: algılama 4x aşırı örneklenmiş (örnekler arası) tepeye göre yapılır, tavan
+    dBTP olur. Kayıplı kodlayıcılar (MP3/AAC/Opus) tepeleri yükseltebildiği için AES TD1004
+    ve yayın servisleri -1 dBTP önerir. Kazanç yavaş değiştiğinden sonuç tavanı ancak çok
+    az aşabilir; sonda ölçülür ve gerekirse tüm miks o kadar kısılır.
     """
     c = np.float32(10 ** (ceiling_db / 20))
     n = x.shape[1]
@@ -136,13 +143,19 @@ def limiter(x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: floa
     peak = np.zeros(nb, dtype=np.float32)
     CH = block * 65536
     for a in range(0, n, CH):
-        seg = np.abs(x[:, a:a + CH]).max(axis=0)
+        if true_peak:
+            lo, hi = max(0, a - _TP_PAD), min(n, a + CH + _TP_PAD)
+            seg = true_peak_env(x[:, lo:hi])[a - lo:a - lo + min(CH, n - a)]
+        else:
+            seg = np.abs(x[:, a:a + CH]).max(axis=0)
         m = len(seg)
         pad = (-m) % block
         if pad:
             seg = np.pad(seg, (0, pad))
         peak[a // block:a // block + len(seg) // block] = seg.reshape(-1, block).max(axis=1)
     if peak.max() <= c:
+        if stats is not None:
+            stats["true_peak_db"] = 20 * float(np.log10(max(float(peak.max()), 1e-12)))
         return x
     h = max(1, int(round(lookahead_ms * 1e-3 * sr / block)))
     pk = maximum_filter1d(peak, size=2 * h + 1)
@@ -157,6 +170,17 @@ def limiter(x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: floa
         ga = np.interp(idx, centers, g).astype(np.float32)
         x[:, a:a + len(idx)] *= ga
         np.clip(x[:, a:a + len(idx)], -c, c, out=x[:, a:a + len(idx)])   # sayısal güvenlik
+    if true_peak:
+        tp = 10 ** (true_peak_db(x) / 20)
+        trim = 1.0
+        if tp > c:
+            trim = float(c / tp * 0.9999)
+            for a in range(0, n, CH):
+                x[:, a:a + CH] *= np.float32(trim)
+            tp *= trim
+        if stats is not None:
+            stats["true_peak_db"] = 20 * float(np.log10(max(tp, 1e-12)))
+            stats["true_peak_trim_db"] = 20 * float(np.log10(trim))
     return x
 
 
@@ -291,8 +315,9 @@ def render_mix(plans: list[TrackPlan], trans: list[Transition], sr: int, method:
     mix = mix[:, :end_used]
     pre_peak = max((float(np.abs(mix[:, a:a + (1 << 22)]).max()) for a in range(0, mix.shape[1], 1 << 22)),
                    default=0.0)
-    limiter(mix, sr, ceiling_db)
-    return mix, {"pre_limiter_peak_db": 20 * np.log10(max(pre_peak, 1e-9))}
+    stats = {"pre_limiter_peak_db": 20 * np.log10(max(pre_peak, 1e-9))}
+    limiter(mix, sr, ceiling_db, stats=stats)
+    return mix, stats
 
 
 def _add(mix, y, t0, sr, end_used):

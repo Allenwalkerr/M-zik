@@ -11,7 +11,7 @@ import numpy as np
 
 from . import audio_io, camelot
 
-ANALYSIS_VERSION = 5
+ANALYSIS_VERSION = 6
 SR_A = 22050          # analiz örnekleme hızı
 HOP = 256             # vuruş takibi için (11.6 ms)
 HOP_FINE = 32         # faz inceltme için (1.45 ms)
@@ -355,6 +355,91 @@ def integrated_loudness(y: np.ndarray, sr: int) -> float:
 
 # --------------------------------------------------------------------------- ana analiz
 
+def _fold(env: np.ndarray, hop_s: float, period: float, nb: int, t0: float = 0.0):
+    """Zarfı `period` ile katla: faz kutusu başına ortalama (nb kutu)."""
+    ph = ((np.arange(len(env)) * hop_s + t0) % period) * (nb / period)
+    k = np.minimum(ph.astype(np.int64), nb - 1)
+    s = np.bincount(k, weights=env, minlength=nb)
+    c = np.bincount(k, minlength=nb)
+    prof = s / np.maximum(c, 1)
+    # dairesel 3 kutuluk yumuşatma
+    return (np.roll(prof, 1) + prof + np.roll(prof, -1)) / 3
+
+
+def comb_grid(env: np.ndarray, hop_s: float, beats_hint: np.ndarray, dur: float, span: float = 0.02):
+    """Sabit tempo varsayımıyla periyot ve fazı, başlangıç zarfını katlayarak bulur.
+
+    Vuruş izleyicinin (librosa DP) tempo önceliği kaba bir ızgaraya kilitlenip parça boyunca
+    kayabildiği için doğrusal uydurma bazen yanlış dizinlenir; katlama ise tüm parçadaki
+    darbelerin aynı fazda toplanmasını ölçer. Dönüş: (beats, rms_s) ya da sabit değilse None.
+    """
+    if len(beats_hint) < 16 or len(env) < 100:
+        return None
+    p0 = float(np.median(np.diff(beats_hint)))
+    e = np.maximum(env - np.median(env), 0)
+    if e.sum() <= 0:
+        return None
+
+    def sharp(per):
+        nb = max(16, int(round(per / hop_s)))
+        prof = _fold(e, hop_s, per, nb)
+        return prof.max() / (prof.mean() + 1e-12), prof, nb
+
+    # kaba-ince arama: parça boyunca birikecek kaymayı ~3 ms'nin altında tutacak adım
+    n_beats = dur / p0
+    grid = np.linspace(p0 * (1 - span), p0 * (1 + span), 161)
+    best = max(grid, key=lambda per: sharp(per)[0])
+    step = grid[1] - grid[0]
+    fine_step = max(1e-6, 0.003 / max(n_beats, 1))
+    fine = np.arange(best - 2 * step, best + 2 * step + fine_step, fine_step)
+    if len(fine) > 2000:
+        fine = np.linspace(best - 2 * step, best + 2 * step, 2000)
+    per = float(max(fine, key=lambda q: sharp(q)[0]))
+    _, prof, nb = sharp(per)
+    # faz: izleyicinin metrik fazına (dairesel ortalama) ±P/4 içinde katlanmış zarfın tepesi
+    ang = np.angle(np.mean(np.exp(2j * np.pi * (beats_hint % per) / per)))
+    hint_bin = int(round((ang % (2 * np.pi)) / (2 * np.pi) * nb)) % nb
+    w = np.arange(-nb // 4, nb // 4 + 1)
+    cand = (hint_bin + w) % nb
+    b0 = int(cand[np.argmax(prof[cand])])
+    # parabolik tepe inceltme
+    y0, y1, y2 = prof[(b0 - 1) % nb], prof[b0], prof[(b0 + 1) % nb]
+    den = y0 - 2 * y1 + y2
+    frac = 0.5 * (y0 - y2) / den if abs(den) > 1e-12 else 0.0
+    phase = ((b0 + 0.5 + frac) / nb) * per
+
+    # sabitlik denetimi: 32 vuruşluk bölümlerin yerel fazı küresel fazdan ne kadar sapıyor?
+    seg_len = 32 * per
+    devs, weights = [], []
+    n_seg = int(dur // seg_len)
+    fpb = per / hop_s
+    for i in range(n_seg):
+        a = int(round(i * seg_len / hop_s))
+        b = int(round((i + 1) * seg_len / hop_s))
+        seg = e[a:b]
+        if len(seg) < fpb * 8 or seg.sum() <= 0:
+            continue
+        sp = _fold(seg, hop_s, per, nb, t0=a * hop_s)
+        peak = sp.max() / (sp.mean() + 1e-12)
+        if peak < 1.5:      # bu bölümde belirgin vuruş yok (ara/ambiyans)
+            continue
+        cand = (int(round(phase / per * nb - 0.5)) + w) % nb
+        bb = int(cand[np.argmax(sp[cand])])
+        d = ((bb + 0.5) / nb * per - phase + per / 2) % per - per / 2
+        devs.append(d)
+        weights.append(sp.max())
+    if len(devs) < 2:
+        return None
+    devs = np.asarray(devs)
+    ok = np.abs(devs) <= 0.015
+    rms = float(np.sqrt(np.mean(devs[ok] ** 2))) if ok.any() else float("inf")
+    if ok.mean() < 0.85:
+        return None
+    k0 = int(np.ceil((0 - phase) / per))
+    k1 = int(np.floor((dur - 1e-3 - phase) / per))
+    return phase + per * np.arange(k0, k1 + 1), rms
+
+
 def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
     import librosa
 
@@ -394,7 +479,13 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
     env_kick = np.maximum(0, np.diff(lk, axis=1, prepend=lk[:, :1]))[mk < 120].mean(axis=0)
     del lk
 
-    beats, kind, resid = fit_grid(bt, dur)
+    env_comb0 = env_full / (env_full.max() + 1e-9) + env_low / (env_low.max() + 1e-9)
+    cg = comb_grid(env_comb0, hop_s, bt, dur)
+    if cg is not None:
+        beats, resid = cg
+        kind = "sabit"
+    else:
+        beats, kind, resid = fit_grid(bt, dur)
     lo, hi = bpm_range
     beats = fold_bpm(beats, lo, hi, env_kick, HOP_KICK / SR_A)
     beats = refine_phase(beats, env_full, env_low, hop_s)

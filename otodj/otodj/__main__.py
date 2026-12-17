@@ -9,12 +9,12 @@ from pathlib import Path
 from . import __version__, analysis, audio_io, ordering, planner, render, report, stretch
 
 
-def _collect(inputs):
+def _collect(inputs, out_dir: Path | None = None):
     files = []
     for s in inputs:
         p = Path(s)
         if p.is_dir():
-            files += audio_io.list_audio(p)
+            files += audio_io.list_audio(p, exclude=(out_dir,) if out_dir else ())
         elif p.suffix.lower() in (".m3u", ".m3u8", ".txt"):
             files += audio_io.read_playlist(p)
         elif p.is_file():
@@ -30,12 +30,42 @@ def _collect(inputs):
     return out
 
 
+def _formats(text: str) -> list[str]:
+    """--bicim değeri: virgülle ayrılmış wav, flac, mp3, opus (eski 'ikisi' = wav,mp3)."""
+    text = text.strip().lower()
+    if text == "ikisi":
+        return ["wav", "mp3"]
+    parts = list(dict.fromkeys(p.strip() for p in text.split(",") if p.strip()))
+    bad = [p for p in parts if p not in audio_io.OUTPUT_FORMATS]
+    if not parts or bad:
+        raise argparse.ArgumentTypeError(
+            f"geçersiz biçim: {', '.join(bad) or text!r}; seçenekler: {', '.join(audio_io.OUTPUT_FORMATS)} "
+            "(virgülle birden çok, ör. flac,mp3,opus)")
+    return parts
+
+
+def pick_rate(files, requested: int | None) -> int:
+    """--sr verilmemişse kaynakların çoğunluğunun ailesini seç (44,1 kHz ailesi ya da 48 kHz ailesi):
+    böylece çoğu dosya yüklenirken yeniden örneklenmez."""
+    if requested:
+        return requested
+    fam = {44100: 0, 48000: 0}
+    for f in files:
+        r = audio_io.probe_rate(f)
+        if r and r % 8000 == 0:
+            fam[48000] += 1
+        elif r:
+            fam[44100] += 1
+    return 48000 if fam[48000] > fam[44100] else 44100
+
+
 def _analyze(args, out_dir: Path):
-    files = _collect(args.girdi)
+    files = _collect(args.girdi, out_dir)
     if not files:
         sys.exit("Ses dosyası bulunamadı. Desteklenen: " + ", ".join(sorted(audio_io.AUDIO_EXTS)))
     if not audio_io.have("ffmpeg"):
         print("Uyarı: ffmpeg yok; yalnızca WAV/FLAC/OGG gibi soundfile'ın açabildiği biçimler okunur.")
+    args.sr = pick_rate(files, args.sr)
     out_dir.mkdir(parents=True, exist_ok=True)
     res, errs = analysis.analyze_many(files, out_dir / "analiz.json", sr=args.sr,
                                       bpm_range=tuple(args.bpm_aralik), workers=args.isci)
@@ -80,18 +110,42 @@ def cmd_miksle(args):
     duration = mix.shape[1] / args.sr
     wav = out_dir / "mix.wav"
     audio_io.write_wav(wav, mix, args.sr)
-    mix_name = wav.name
-    if args.bicim in ("mp3", "ikisi"):
-        mp3 = out_dir / "mix.mp3"
-        if audio_io.wav_to_mp3(wav, mp3):
-            if args.bicim == "mp3":
-                wav.unlink()
-                mix_name = mp3.name
+    del mix
+    written = ["mix.wav"] if "wav" in args.bicim else []
+    enc_info = {}
+    todo = [f for f in args.bicim if f != "wav"]
+    if todo:
+        from concurrent.futures import ThreadPoolExecutor
+        print("Kodlanıyor: " + ", ".join(todo) + " (kayıplılarda çözülmüş gerçek tepe denetlenir)…")
+
+        def job(fmt):
+            out = out_dir / f"mix.{fmt}"
+            kbps = args.opus_kbps if fmt == "opus" else None
+            return fmt, out, audio_io.encode_checked(wav, out, fmt, args.sr, args.tavan, kbps=kbps,
+                                                     title="OTODJ miks")
+
+        with ThreadPoolExecutor(max_workers=min(3, len(todo))) as ex:
+            for fmt, out, info in ex.map(job, todo):
+                if info is None:
+                    print(f"Uyarı: {fmt.upper()} yazılamadı (ffmpeg ya da kodlayıcı yok).")
+                    continue
+                written.append(out.name)
+                enc_info[out.name] = info
+    stats["encodes"] = enc_info
+    if "wav" not in args.bicim:
+        if written:
+            wav.unlink()
         else:
-            print("Uyarı: MP3 yazılamadı (ffmpeg/libmp3lame yok); WAV bırakıldı.")
+            written = ["mix.wav"]
+            print("Uyarı: istenen biçimlerin hiçbiri yazılamadı; WAV bırakıldı.")
+    # CUE dosyası listedeki ilk başarılı biçimi gösterir
+    order = [f"mix.{f}" for f in args.bicim]
+    mix_name = sorted(written, key=lambda n: order.index(n) if n in order else 99)[0]
+    stats["outputs"] = written
     settings = {"method": method, "target_lufs": args.hedef_lufs, "ceiling_db": args.tavan,
                 "overlap_beats": args.gecis, "max_adj": args.maks_tempo, "order": args.sira,
-                "energy_curve": args.enerji, "sr": args.sr, "version": __version__}
+                "energy_curve": args.enerji, "sr": args.sr, "formats": args.bicim,
+                "opus_kbps": args.opus_kbps if "opus" in args.bicim else None, "version": __version__}
     text = report.write_reports(out_dir, mix_name, plans, trans, energies, duration, settings, stats)
     print("\n" + text)
     if errs:
@@ -112,7 +166,8 @@ def build_parser():
         p.add_argument("-o", "--cikti", default="otodj_cikti", help="çıktı klasörü (varsayılan: otodj_cikti)")
         p.add_argument("--bpm-aralik", nargs=2, type=float, default=[80.0, 160.0], metavar=("ALT", "UST"),
                        help="BPM bu aralığa katlanır (yarım/çift tempo); varsayılan 80 160")
-        p.add_argument("--sr", type=int, default=44100, help="örnekleme hızı (varsayılan 44100)")
+        p.add_argument("--sr", type=int, default=None,
+                       help="işleme/çıktı örnekleme hızı; verilmezse kaynakların çoğunluğuna göre 44100 ya da 48000")
         p.add_argument("--isci", type=int, default=None, help="paralel analiz işlemi sayısı")
 
     pa = sub.add_parser("analiz", help="yalnızca analiz: BPM, ton, enerji, ses yüksekliği")
@@ -133,7 +188,11 @@ def build_parser():
                     help="enerji eğrisi (varsayılan isinma: düşük başla, ~%%72'de tepe)")
     pm.add_argument("--hedef-lufs", type=float, default=-14.0, help="parça başı ses yüksekliği hedefi")
     pm.add_argument("--tavan", type=float, default=-1.0, help="sınırlayıcı tavanı, dBFS")
-    pm.add_argument("--bicim", choices=["wav", "mp3", "ikisi"], default="ikisi")
+    pm.add_argument("--bicim", type=_formats, default="flac,mp3",
+                    help="çıktı biçim(ler)i, virgülle: wav, flac, mp3, opus (varsayılan flac,mp3: "
+                         "kayıpsız ana kopya + her yerde çalan MP3 320). 'ikisi' = wav,mp3")
+    pm.add_argument("--opus-kbps", type=int, default=160,
+                    help="Opus bit hızı, kbps (varsayılan 160; VBR)")
     pm.add_argument("--esnetme", choices=["otomatik", "rubberband", "wsola", "resample"], default="otomatik",
                     help="tempo esnetme yöntemi (otomatik: Rubber Band varsa o, yoksa WSOLA)")
     pm.set_defaults(func=cmd_miksle)

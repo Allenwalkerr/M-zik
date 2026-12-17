@@ -58,8 +58,20 @@ def write_reports(out_dir: Path, mix_name: str, plans, trans, energies, duration
             else:
                 lines.append(f"{'':>15}↳ geçiş: eko çıkışı {fmt_time(tr.t0)} "
                              f"(tempolar ±{settings['max_adj'] * 100:.0f}% içinde buluşamıyor ya da yer yok)")
+    tp = stats.get("true_peak_db")
+    tp_txt = f", çıkış gerçek tepesi {tp:.2f} dBTP" if tp is not None else ""
     lines += ["", f"Sınırlayıcı öncesi tepe: {stats.get('pre_limiter_peak_db', 0):.1f} dBFS, "
-                  f"tavan {settings['ceiling_db']} dBFS"]
+                  f"tavan {settings['ceiling_db']} dBTP{tp_txt}"]
+    if stats.get("outputs"):
+        parts = []
+        for name in stats["outputs"]:
+            info = (stats.get("encodes") or {}).get(name)
+            if info and not name.endswith((".flac", ".wav")):
+                g = f", kodlamadan önce {info['gain_db']:.2f} dB kısıldı" if info["gain_db"] else ""
+                parts.append(f"{name} (çözülünce {info['true_peak_db']:.2f} dBTP{g})")
+            else:
+                parts.append(name)
+        lines.append("Dosyalar: " + ", ".join(parts))
     (out_dir / "tracklist.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     ftype = "MP3" if mix_name.lower().endswith(".mp3") else "WAVE"
@@ -75,6 +87,7 @@ def write_reports(out_dir: Path, mix_name: str, plans, trans, energies, duration
     plan = {
         "settings": settings,
         "duration_s": duration,
+        "stats": {k: v for k, v in stats.items()},
         "tracks": [{
             "path": p.track["path"], "title": p.track["title"], "artist": p.track.get("artist", ""),
             "bpm": p.track["bpm"], "key": p.track["key"], "camelot": p.track["camelot"],

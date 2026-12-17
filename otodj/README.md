@@ -12,7 +12,7 @@ otodj miksle ~/Muzik/parti -o ~/Muzik/parti_miks
 
 | Dosya | İçerik |
 |---|---|
-| `mix.wav` / `mix.mp3` | Miksin kendisi (24 bit WAV ve/veya 320 kbps MP3) |
+| `mix.flac` / `mix.mp3` (+ isteğe bağlı `mix.opus`, `mix.wav`) | Miksin kendisi: varsayılan olarak kayıpsız 24 bit FLAC ana kopya + her yerde çalan 320 kbps MP3 |
 | `tracklist.txt` | Sıra, başlangıç zamanları, BPM, ton (Camelot), enerji, her geçişin türü ve ölçülen hizası |
 | `mix.cue` | Oynatıcılarda parça atlamak için CUE dosyası |
 | `plan.json` | Her geçişin vuruş dizinleri, tempoları ve zamanları |
@@ -21,12 +21,15 @@ otodj miksle ~/Muzik/parti -o ~/Muzik/parti_miks
 Program canlı çalmaz, çevrimdışı çalışır: önce bütün seti planlar, sonra sese döker. Ön dinleme,
 canlı müdahale ya da MIDI kontrol yoktur.
 
+Piyasadaki ve GitHub'daki benzer programlarla (djay Pro, VirtualDJ, rekordbox, Mixxx, DJ.Studio,
+Apple/Spotify, akademik projeler) özellik karşılaştırması: `arastirma/otomatik-dj-yazilimlari.md`.
+
 ---
 
 ## Kurulum
 
 1. **Python 3.10 veya üstü** gerekir.
-2. **ffmpeg** gerekir: MP3, M4A ve AAC dosyalarını okumak ve MP3 yazmak için.
+2. **ffmpeg** gerekir: MP3, M4A, AAC ve Opus dosyalarını okumak; FLAC, MP3 ve Opus yazmak için.
 3. **Rubber Band** (komut satırı aracı) kurmanız önerilir: perdeyi koruyarak en kaliteli tempo
    esnetmeyi o yapar. Kurulu değilse program kendiliğinden yerleşik WSOLA yöntemine geçer.
 
@@ -64,13 +67,24 @@ otodj miksle  <klasör|dosyalar|liste.m3u>  [-o çıktı] [seçenekler]
 | `--maks-sure DK` | yok | Her parça en fazla kaç dakika çalsın (daha hızlı bir set için) |
 | `--enerji isinma\|yukselen\|sabit` | isinma | Setin enerji eğrisi |
 | `--hedef-lufs` | −14 | Her parça bu ses yüksekliğine eşitlenir |
-| `--tavan` | −1.0 | Sınırlayıcı tavanı (dBFS) |
-| `--bicim wav\|mp3\|ikisi` | ikisi | Çıktı biçimi |
+| `--tavan` | −1.0 | Sınırlayıcı tavanı, **dBTP** (gerçek tepe; kayıplı kopyalar da bu tavana göre denetlenir) |
+| `--bicim` | flac,mp3 | Çıktı biçimleri, virgülle: `wav`, `flac`, `mp3`, `opus` (ör. `flac,opus`). Eski `ikisi` = `wav,mp3` |
+| `--opus-kbps` | 160 | Opus bit hızı (VBR) |
+| `--sr` | otomatik | İşleme/çıktı örnekleme hızı; verilmezse kaynakların çoğunluğuna göre 44100 ya da 48000 |
 | `--esnetme otomatik\|rubberband\|wsola\|resample` | otomatik | Tempo esnetme yöntemi; `resample` "plak" kipidir, perde de değişir |
 | `--bpm-aralik ALT UST` | 80 160 | BPM'ler bu aralığa katlanır (70 → 140, 174 → 87) |
 
 Çalma listesi (`.m3u`, `.m3u8` ya da `.txt`): her satıra bir dosya yolu yazılır; `#` ile başlayan
 satırlar yok sayılır. `--sira verilen` ile birlikte kullanıldığında sıra aynen korunur.
+Klasör taranırken önceki otodj çıktı klasörleri (`plan.json` + `tracklist.txt` içerenler) ve
+`-o` ile verilen klasör atlanır; eski `mix.*` dosyaları yeni miksin parçası olmaz.
+
+**Hangi biçim?** Ayrıntılı tartışma ve ölçümler: `arastirma/opus-ve-ses-bicimleri.md`. Kısaca:
+- Programa elinizdeki en iyi **özgün** dosyaları verin. MP3'leri Opus'a çevirmek kaliteyi
+  artırmaz, düşürür.
+- Ana kopya FLAC olsun.
+- Telefonda dinlemek ya da paylaşmak için `opus` ekleyin.
+- CDJ, rekordbox ya da Serato için MP3 320 ya da FLAC kullanın; bunlar Opus çalmaz.
 
 **Ton etiketi:** Dosyalarınıza Mixed In Key, Rekordbox, Traktor gibi bir programın yazdığı bir ton
 etiketi varsa (`initialkey`/`TKEY`; örneğin `8A`, `1m`, `Am`, `F#m`, `Bb minor`), program kendi
@@ -82,10 +96,14 @@ Her aşamanın dayandığı sayılar, depodaki `arastirma/dj-nasil-olunur-kaynak
 dosyasındaki okumalardan gelir.
 
 ### 1. Analiz (`analysis.py`)
-- **Vuruş ızgarası.** librosa ile kaba vuruş takibi yapılır, sonra doğrusal bir ızgara oturtulur
-  (sabit tempolu parçalarda). Ardından her vuruş 1,45 ms çözünürlüklü bir başlangıç zarfında
-  inceltilir ve eğim ile kayma yeniden uydurulur. Izgaraya oturmayan parçalar "değişken" ızgarayla
-  işlenir.
+- **Vuruş ızgarası.** librosa ile kaba vuruş takibi yapılır. Sabit tempo için periyot ve faz,
+  1,45 ms çözünürlüklü başlangıç zarfının **katlanmasıyla** (comb/folding) bulunur: zarf aday
+  periyotla katlanınca tüm parçadaki darbeler aynı fazda toplanır, en keskin tepeyi veren periyot
+  seçilir. Parça 32 vuruşluk bölümlere ayrılır; bölümlerin %85'inin yerel fazı ±15 ms içindeyse
+  ızgara "sabit" sayılır. Ardından her vuruş inceltilir. Izgaraya oturmayan parçalar "değişken"
+  ızgarayla işlenir. Katlamanın nedeni şu: izleyicinin tempo önceliği kaba bir değere (ör. 129,2)
+  kilitlenip parça boyunca kayabiliyor ve doğrusal uydurma bunu yanlış dizinleyebiliyordu. Bu
+  kırılganlık, kayıplı kodlanmış dosyalarla yapılan testte ortaya çıktı.
 - **Arka vuruş denetimi.** Vuruş izleyiciler bazen hi-hat ve basın çaldığı arka vuruşa (offbeat)
   kilitlenir. Bunu yakalamak için HPSS ile ayrılmış vurmalı bileşenin 120 Hz altı (bas davul)
   zarfına bakılır: doğru fazda bu zarf, yarım vuruş ötesindekinden belirgin biçimde güçlüdür.
@@ -132,27 +150,34 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
   yüksekleri ilk çeyrekte, ortaları ilk yarıda açılır. Geçişin tam ortasındaki cümle başında
   (64 vuruşluk geçişte 8. ölçünün sonu) baslar takas edilir, sonra A'nın ortaları ve yüksekleri
   kısılır. Bu, Digital DJ Tips'in anlattığı "iki cümle sonra bas takası" yöntemidir.
-- Parçalar hedef LUFS'a eşitlenir. Toplam sinyal, ileri bakışlı bir tepe sınırlayıcıdan geçer;
-  tavan aşılmaz.
+- Parçalar hedef LUFS'a eşitlenir. Toplam sinyal, ileri bakışlı bir **gerçek tepe (true-peak)**
+  sınırlayıcıdan geçer. Algılama 4x aşırı örneklenmiş sinyalde yapılır (ITU-R BS.1770-4), yani
+  örnekler arası tepeler de tavanın altında kalır.
+- **Kayıplı kopyaların denetimi.** MP3 ve Opus kopyaları kodlanır, ardından çözülüp gerçek tepeleri
+  ölçülür. Kayıplı kodlama tepeyi tavanın üstüne çıkardıysa kopya aradaki fark kadar kısılıp
+  yeniden kodlanır. Örnek: 26,5 dakikalık testte MP3 −0,43 dB, Opus −0,68 dB kısıldı. Opus 48 kHz'e
+  soxr ile örneklenir. Biçimler paralel kodlanır.
 - **Kalite denetimi.** Her karışım geçişinde iki parçanın başlangıç zarfları çapraz ilintilenir ve
   hiza farkı milisaniye olarak `tracklist.txt`'ye yazılır.
 
 ## Test sonuçları
 
-`pytest` ile 28 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
+`pytest` ile 35 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
 yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor.
 
 | Ölçüm | Sonuç |
 |---|---|
-| BPM | ±0,02 BPM içinde (çoğu ±0,001) |
-| Vuruş fazı | < 5 ms (sabit −9,2 ms ölçüm kayması düzeltildikten sonra sapma < 0,1 ms) |
+| BPM | 16 parçada en çok 0,0002 BPM hata (katlamalı ızgarayla; önce ±0,02) |
+| Vuruş fazı | medyan sapma en çok 0,11 ms (sabit −9,2 ms ölçüm kayması düzeltildikten sonra) |
 | Ölçü başı / cümle başı | 16/16 ve 16/16 |
 | Ton (tam isabet) | 16 parçada 6, başka bir 24'lük kümede 14 |
 | Geçişte ölçülen hiza farkı | Rubber Band en çok ±2,8 ms, WSOLA en çok 5,8 ms; test sınırı 10 ms |
 | Uyumsuz tempo (126 → 100 BPM) | Eko çıkışına düşüyor, geçişte sessizlik yok |
-| Sınırlayıcı | Tepe ≤ −1 dBFS (garanti) |
+| Sınırlayıcı | Gerçek tepe ≤ −1 dBTP (26,5 dk'lık miks: −1,00 dBTP; eski kipte örnek tepe −1 dBFS iken gerçek tepe −0,03 dBTP'ydi) |
+| Kayıplı girdi | MP3 128/320, AAC 256, Opus 64/96/160 kodlanmış 6 parçada BPM, faz (≤0,4 ms fark), ölçü/cümle başı ve ton WAV ile aynı |
+| Kayıplı çıktı | Denetimden sonra çözülmüş gerçek tepe: MP3 320 −1,04, Opus 160 −0,96 dBTP |
 | BS.1770 LUFS | pyloudnorm ile aynı (−21,334 / −21,334) |
-| Süre ve bellek | 8 parça (~3,7 dk), 26,5 dk'lık miks: 4 çekirdekte 192 s, ~1 GB RAM |
+| Süre ve bellek | 8 parça (~3,7 dk), 26,5 dk'lık miks: 4 çekirdekte WAV+MP3 için 192 s; FLAC+MP3+Opus (tepe denetimli) için 321 s; ~1 GB RAM |
 
 ## Sınırlamalar
 
@@ -165,6 +190,7 @@ yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiy
   ya da zayıf hizalanabilir.
 - Vokallerin çakışması denetlenmez; iki vokal üst üste binebilir.
 - Bellek, miksin her saati için yaklaşık 0,6 GB artar.
+- Opus çıktısını CDJ/rekordbox/Serato çalmaz (bkz. `arastirma/opus-ve-ses-bicimleri.md`).
 
 ## Müziğimi nasıl vereceğim?
 
@@ -180,7 +206,9 @@ otodj/
   otodj/ordering.py   Ishizaki tempo maliyeti, enerji eğrisi, ışın araması
   otodj/planner.py    giriş/çıkış noktaları, buluşma tempoları, zaman haritaları
   otodj/stretch.py    Rubber Band / WSOLA / değişken hızlı yeniden örnekleme
-  otodj/render.py     izolatör, bas takası, eko çıkışı, sınırlayıcı, hiza ölçümü
+  otodj/render.py     izolatör, bas takası, eko çıkışı, gerçek tepe sınırlayıcı, hiza ölçümü
+  otodj/peaks.py      gerçek tepe (true-peak) ölçümü, dosyadan akışla ölçüm
+  otodj/audio_io.py   okuma, FLAC/MP3/Opus yazma, kayıplı kopyanın tepe denetimi
   otodj/report.py     tracklist, CUE, plan.json
   otodj/synth.py      test için sentetik parça üreteci
   tests/              pytest testleri
@@ -196,7 +224,7 @@ otodj/
 - Gebhardt, R. B., Davies, M. E. P., & Seeber, B. U. (2016). *Psychoacoustic Approaches for Harmonic
   Music Mixing.* Applied Sciences 6(5):123.
 - Krumhansl, C. L., & Kessler, E. J. (1982). Ton profilleri (*Psychological Review* 89).
-- ITU-R BS.1770: ses yüksekliği ölçümü.
+- ITU-R BS.1770-4: ses yüksekliği ve gerçek tepe ölçümü. AES TD1004 ve Spotify: kayıplı kodlama için −1 dBTP.
 - Mixed In Key: Camelot çarkı ve enerji ölçeği. Digital DJ Tips: bas takası. Mixmag ve Sub Club:
   ısınma setleri.
 - Rubber Band Library (Breakfast Quay): zaman esnetme.
