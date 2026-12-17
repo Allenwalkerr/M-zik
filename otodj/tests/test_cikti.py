@@ -94,7 +94,93 @@ def test_kayipli_kopya_tepe_denetimi(tmp_path):
     audio_io.write_wav(wav, x, SR)
     info = audio_io.encode_checked(wav, tmp_path / "m.opus", "opus", SR, -1.0, kbps=64)
     assert info is not None
-    assert info["true_peak_db"] <= -1.0 + 0.05 + 1e-6
+    assert info["true_peak_db"] <= -1.0 + 0.005                              # 2 ondalığa yuvarlı
     assert abs(peaks.file_true_peak_db(tmp_path / "m.opus") - info["true_peak_db"]) < 0.01
     assert audio_io.encode_checked(wav, tmp_path / "m.flac", "flac", SR, -1.0) == {"true_peak_db": None,
                                                                                   "gain_db": 0.0}
+
+
+def test_kayipli_denetim_denemeler_tukenince(tmp_path, monkeypatch, capsys):
+    # kodlayıcı tepeyi hep tavanın üstünde bırakırsa: üç deneme, dönen kazanç son dosyanınki, uyarı
+    from otodj import peaks
+    used = []
+
+    def fake_encode(wav, out, fmt, sr, kbps=None, title=None, gain_db=0.0):
+        used.append(gain_db)
+        return True
+
+    monkeypatch.setattr(audio_io, "encode", fake_encode)
+    monkeypatch.setattr(peaks, "file_true_peak_db", lambda p: -0.5)
+    info = audio_io.encode_checked(tmp_path / "m.wav", tmp_path / "m.mp3", "mp3", SR, -1.0)
+    assert len(used) == 3
+    assert info == {"true_peak_db": -0.5, "gain_db": round(used[-1], 2)}
+    assert "tavan" in capsys.readouterr().err
+
+
+def test_calma_listesi_bom_uri_kod_sayfasi(tmp_path):
+    from urllib.parse import quote
+    y = _tone(SR, 0.2)
+    (tmp_path / "m").mkdir()
+    for f in ("Parça 1 ç.wav", "Parça 2 ç.wav"):
+        audio_io.write_wav(tmp_path / "m" / f, y, SR)
+    # BOM'lu UTF-8 ve ilk satırda yol (eski sürüm ilk satırı BOM yüzünden kaybediyordu)
+    (tmp_path / "a.m3u8").write_bytes("\ufeffm/Parça 1 ç.wav\nm/Parça 2 ç.wav\n".encode("utf-8"))
+    # file:// adresleri (VLC, Rhythmbox vb.)
+    uri = "".join("file://" + quote(str(tmp_path / "m" / f)) + "\n" for f in ("Parça 1 ç.wav", "Parça 2 ç.wav"))
+    (tmp_path / "b.m3u").write_text("#EXTM3U\n" + uri, encoding="ascii")
+    # Windows Türkçe kod sayfası
+    (tmp_path / "c.m3u").write_bytes("m/Parça 1 ç.wav\r\n".encode("cp1254"))
+    for pl, n in (("a.m3u8", 2), ("b.m3u", 2), ("c.m3u", 1)):
+        got = audio_io.read_playlist(tmp_path / pl)
+        assert len(got) == n and all(p.is_file() for p in got), (pl, got)
+
+
+def test_eksik_liste_ogesi_uyarir(tmp_path, capsys):
+    from otodj.__main__ import _collect
+    audio_io.write_wav(tmp_path / "var.wav", _tone(SR, 0.2), SR)
+    (tmp_path / "l.m3u").write_text("var.wav\nyok.wav\n", encoding="utf-8")
+    assert [p.name for p in _collect([str(tmp_path / "l.m3u")])] == ["var.wav"]
+    assert "yok.wav" in capsys.readouterr().err
+
+
+def test_opus_ve_sr_denetimi():
+    from otodj.__main__ import _opus_kbps, _sr
+    assert _opus_kbps("160") == 160
+    for bad in ("0", "600"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            _opus_kbps(bad)
+    assert _sr("48000") == 48000
+    with pytest.raises(argparse.ArgumentTypeError):
+        _sr("100")
+
+
+@ffmpeg
+def test_ffmpeg_hata_iletisi_tek_satir(tmp_path):
+    f = tmp_path / "bozuk.mp3"
+    f.write_bytes(np.random.default_rng(0).bytes(50000))
+    with pytest.raises(RuntimeError) as e:
+        audio_io.load(f, SR)
+    msg = str(e.value)
+    assert "\n" not in msg and len(msg) < 220
+
+
+@ffmpeg
+def test_akis_gercek_tepe_parca_sinirlari(tmp_path, monkeypatch):
+    # dosyadan akışla ölçülen gerçek tepe, bellekteki ölçümle aynı olmalı (parça sınırları dahil)
+    import soundfile as sf
+    from otodj import peaks
+    monkeypatch.setattr(peaks, "_TP_CHUNK", 1000)
+    rng = np.random.default_rng(1)
+    for n in (10, 100, 999, 1000, 1001, 2500):
+        x = (rng.standard_normal((2, n)) * 0.3).astype(np.float32)
+        x[:, n // 2] = 0.9
+        f = tmp_path / f"t{n}.wav"
+        sf.write(f, x.T, SR, subtype="FLOAT")
+        assert abs(peaks.file_true_peak_db(f) - peaks.true_peak_db(x)) < 1e-3, n
+
+
+def test_kisa_parca_miksten_cikarilir():
+    from otodj.__main__ import MIN_TRACK_S, drop_short
+    errs = {}
+    kept = drop_short([{"path": "a", "duration": 6.0}, {"path": "b", "duration": MIN_TRACK_S + 1}], errs)
+    assert [t["path"] for t in kept] == ["b"] and "çok kısa" in errs["a"]

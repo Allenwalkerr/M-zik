@@ -69,13 +69,16 @@ otodj miksle  <klasör|dosyalar|liste.m3u>  [-o çıktı] [seçenekler]
 | `--hedef-lufs` | −14 | Her parça bu ses yüksekliğine eşitlenir |
 | `--tavan` | −1.0 | Sınırlayıcı tavanı, **dBTP** (gerçek tepe; kayıplı kopyalar da bu tavana göre denetlenir) |
 | `--bicim` | flac,mp3 | Çıktı biçimleri, virgülle: `wav`, `flac`, `mp3`, `opus` (ör. `flac,opus`). Eski `ikisi` = `wav,mp3` |
-| `--opus-kbps` | 160 | Opus bit hızı (VBR) |
+| `--opus-kbps` | 160 | Opus bit hızı (VBR), 6–510 |
 | `--sr` | otomatik | İşleme/çıktı örnekleme hızı; verilmezse kaynakların çoğunluğuna göre 44100 ya da 48000 |
 | `--esnetme otomatik\|rubberband\|wsola\|resample` | otomatik | Tempo esnetme yöntemi; `resample` "plak" kipidir, perde de değişir |
 | `--bpm-aralik ALT UST` | 80 160 | BPM'ler bu aralığa katlanır (70 → 140, 174 → 87) |
 
-Çalma listesi (`.m3u`, `.m3u8` ya da `.txt`): her satıra bir dosya yolu yazılır; `#` ile başlayan
-satırlar yok sayılır. `--sira verilen` ile birlikte kullanıldığında sıra aynen korunur.
+Çalma listesi (`.m3u`, `.m3u8` ya da `.txt`): her satıra bir dosya yolu ya da `file://` adresi
+yazılır; `#` ile başlayan satırlar yok sayılır. UTF-8 (BOM'lu ya da BOM'suz) ve Windows Türkçe kod
+sayfası (cp1254) okunur; listede olup bulunamayan dosyalar ekrana yazılır. `--sira verilen` ile
+birlikte kullanıldığında sıra aynen korunur. 30 saniyeden kısa dosyalar ve aynı dosyanın birebir
+kopyaları miksten çıkarılır (nedeni ekrana yazılır).
 Klasör taranırken önceki otodj çıktı klasörleri (`plan.json` + `tracklist.txt` içerenler) ve
 `-o` ile verilen klasör atlanır; eski `mix.*` dosyaları yeni miksin parçası olmaz.
 
@@ -149,25 +152,32 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
 ### 4. Sese döküm (`render.py`, `stretch.py`)
 - Her parça, vuruştan vuruşa çıkarılan zaman haritasıyla esnetilir. Rubber Band `--timemap` ile R3
   motoru kullanılır; perde korunur (Kim vd.: parçaların yalnız %2,5'i transpoze edilmiş, yani
-  key lock çoğunlukla açık).
+  key lock çoğunlukla açık). Stereo `--centre-focus` ile işlenir (mono uyumu korunur). Girdi
+  esnetmeden önce −6 dBFS tepeye kısılıp sonra geri yükseltilir: Rubber Band aracı çıktıda
+  kırpılma görünce kazancı kendiliğinden düşürüp baştan başlıyordu. Esnetilmiş parçanın ses
+  yüksekliği kaynakla yeniden eşitlenir.
 - **3 bantlı izolatör, bas takası.** Bantlar alçak (<200 Hz), orta ve yüksek (>2,5 kHz) olarak
   sıfır fazlı süzgeçlerle ayrılır; üçünün toplamı özgün sinyali birebir verir. B bassız girer:
   yüksekleri ilk çeyrekte, ortaları ilk yarıda açılır. Geçişin tam ortasındaki cümle başında
   (64 vuruşluk geçişte 8. ölçünün sonu) baslar takas edilir, sonra A'nın ortaları ve yüksekleri
   kısılır. Bu, Digital DJ Tips'in anlattığı "iki cümle sonra bas takası" yöntemidir.
 - Parçalar hedef LUFS'a eşitlenir. Toplam sinyal, ileri bakışlı bir **gerçek tepe (true-peak)**
-  sınırlayıcıdan geçer. Algılama 4x aşırı örneklenmiş sinyalde yapılır (ITU-R BS.1770-4), yani
-  örnekler arası tepeler de tavanın altında kalır.
+  sınırlayıcıdan geçer. Örnekler arası tepeler de ölçülür; ölçer iki aşamalıdır (ITU-R BS.1770-4
+  en az 4x aşırı örnekleme ister). Her yer hızlı bir 4x taramayla ölçülür; tavana 1 dB yaklaşan
+  bloklar uzun, ~20 kHz'e kadar düz bir süzgeçle 16x yeniden ölçülür. Bu ölçer, ideal bant sınırlı
+  aradeğerden en çok 0,005 dB düşük okudu (çoğu yerde eşit ya da yüksek). Tek aşamalı 4x/8x ölçerle
+  sınırlanan miksler başka ölçerlerde 0,1–0,2 dB yüksek okunuyordu. Sınırlayıcı tavanın 0,1 dB
+  altını hedefler, çünkü ffmpeg gibi ölçerler tepeyi idealden 0,03–0,12 dB yüksek okuyabilir.
 - **Kayıplı kopyaların denetimi.** MP3 ve Opus kopyaları kodlanır, ardından çözülüp gerçek tepeleri
-  ölçülür. Kayıplı kodlama tepeyi tavanın üstüne çıkardıysa kopya aradaki fark kadar kısılıp
-  yeniden kodlanır. Örnek: 26,5 dakikalık testte MP3 −0,43 dB, Opus −0,68 dB kısıldı. Opus 48 kHz'e
-  soxr ile örneklenir. Biçimler paralel kodlanır.
+  ölçülür. Kayıplı kodlama tepeyi tavanın üstüne çıkardıysa kopya, tepesi tavanın 0,1 dB altına
+  inecek kadar kısılıp yeniden kodlanır. Örnek: 61 dakikalık gerçek miksde MP3 −0,49 dB, Opus
+  −0,75 dB kısıldı. Opus 48 kHz'e soxr ile örneklenir. Biçimler paralel kodlanır.
 - **Kalite denetimi.** Her karışım geçişinde iki parçanın başlangıç zarfları çapraz ilintilenir ve
   hiza farkı milisaniye olarak `tracklist.txt`'ye yazılır.
 
 ## Test sonuçları
 
-`pytest` ile 37 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
+`pytest` ile 51 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
 yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor. Gerçek müzikle
 yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks) ayrıca
 `arastirma/gercek-muzik-denemesi.md` dosyasında anlatılıyor.
@@ -180,11 +190,11 @@ yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks)
 | Ton (tam isabet) | 16 parçada 6, başka bir 24'lük kümede 14 |
 | Geçişte ölçülen hiza farkı | Rubber Band en çok ±2,8 ms, WSOLA en çok 5,8 ms; test sınırı 10 ms |
 | Uyumsuz tempo (126 → 100 BPM) | Eko çıkışına düşüyor, geçişte sessizlik yok |
-| Sınırlayıcı | Gerçek tepe ≤ −1 dBTP (26,5 dk'lık miks: −1,00 dBTP; eski kipte örnek tepe −1 dBFS iken gerçek tepe −0,03 dBTP'ydi) |
+| Sınırlayıcı | Gerçek tepe ≤ −1 dBTP, iç hedef −1,1 (ölçer payı). 61 dk'lık gerçek miks: otodj −1,10, ffmpeg −1,06, ideal bant sınırlı aradeğer en çok −1,096 dBTP. Eski kipte örnek tepe −1 dBFS iken gerçek tepe −0,03 dBTP'ydi |
 | Kayıplı girdi | MP3 128/320, AAC 256, Opus 64/96/160 kodlanmış 6 parçada BPM, faz (≤0,4 ms fark), ölçü/cümle başı ve ton WAV ile aynı |
-| Kayıplı çıktı | Denetimden sonra çözülmüş gerçek tepe: MP3 320 −1,04, Opus 160 −0,96 dBTP |
+| Kayıplı çıktı | Denetimden sonra çözülmüş gerçek tepe (61 dk'lık miks): MP3 320 −1,12 (ffmpeg −1,14), Opus 160 −1,02 (ffmpeg −1,03) dBTP |
 | BS.1770 LUFS | pyloudnorm ile aynı (−21,334 / −21,334) |
-| Süre ve bellek | 8 parça (~3,7 dk), 26,5 dk'lık miks: 4 çekirdekte WAV+MP3 için 192 s; FLAC+MP3+Opus (tepe denetimli) için 321 s; ~1 GB RAM |
+| Süre ve bellek | 8 parça (~3,7 dk), 26,5 dk'lık miks: 4 çekirdekte WAV+MP3 için 192 s; FLAC+MP3+Opus (tepe denetimli) için 321 s; ~1 GB RAM. 61 dk'lık gerçek miks (12 parça): analiz + miks + FLAC/MP3/Opus 607 s (bir başka çalıştırmada 478 s) |
 
 ## Sınırlamalar
 
@@ -192,8 +202,10 @@ yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks)
   parçasıyla yapıldı; orada vuruşları elle işaretlenmiş bir "doğru cevap" yok. Kesin değerlendirme
   dinleyerek yapılmalı (bkz. `arastirma/gercek-muzik-denemesi.md`).
 - **Ritmi belirsiz parçalar** (ör. dört-dörtlük olmayan, tempogramı 110/140/185 arasında gidip
-  gelen bir parça) yine de "sabit" ızgarayla karışıma sokulabiliyor; denemede böyle bir geçişte
-  −101 ms hiza farkı ölçüldü. Ritim güvenine göre eko/kısa geçişe düşme henüz yok.
+  gelen bir parça) yine de "sabit" ızgarayla karışıma sokulabiliyor. Denemede böyle bir geçişte
+  önce −101 ms hiza farkı ölçüldü; esnetme düzeltmelerinden sonra (bkz. `arastirma/kalite-denetimi.md`)
+  aynı geçiş +1,4 ms ölçülüyor, ama dinlenerek doğrulanmadı. Ritim güvenine göre eko/kısa geçişe
+  düşme henüz yok.
 - Bas davulu vuruşla arka vuruş arasında belirgin üstünlük kurmayan parçalarda (denemede 2/12)
   yarım vuruş hatası dışlanamıyor.
 - **Ton tahmini** hataya açıktır. Bu yalnız bu programın sorunu değildir: Gebhardt (2016), Traktor'ün

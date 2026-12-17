@@ -15,8 +15,12 @@ def _collect(inputs, out_dir: Path | None = None):
         p = Path(s)
         if p.is_dir():
             files += audio_io.list_audio(p, exclude=(out_dir,) if out_dir else ())
-        elif p.suffix.lower() in (".m3u", ".m3u8", ".txt"):
-            files += audio_io.read_playlist(p)
+        elif p.suffix.lower() in (".m3u", ".m3u8", ".txt") and p.is_file():
+            for f in audio_io.read_playlist(p):
+                if f.is_file():
+                    files.append(f)
+                else:
+                    print(f"! listede var ama bulunamadı: {f}", file=sys.stderr)
         elif p.is_file():
             files.append(p)
         else:
@@ -28,6 +32,20 @@ def _collect(inputs, out_dir: Path | None = None):
             seen.add(r)
             out.append(r)
     return out
+
+
+MIN_TRACK_S = 30.0   # bundan kısa dosyalar (ses efekti, kesit) miksi bozar: 6 s'lik bir kesit 2 s çalıyordu
+
+
+def drop_short(tracks, errs):
+    """Miks için çok kısa parçaları çıkarır, nedenini errs'e yazar."""
+    keep = []
+    for t in tracks:
+        if t["duration"] < MIN_TRACK_S:
+            errs[t["path"]] = f"çok kısa ({t['duration']:.0f} s < {MIN_TRACK_S:.0f} s), miksten çıkarıldı"
+        else:
+            keep.append(t)
+    return keep
 
 
 def _formats(text: str) -> list[str]:
@@ -42,6 +60,20 @@ def _formats(text: str) -> list[str]:
             f"geçersiz biçim: {', '.join(bad) or text!r}; seçenekler: {', '.join(audio_io.OUTPUT_FORMATS)} "
             "(virgülle birden çok, ör. flac,mp3,opus)")
     return parts
+
+
+def _opus_kbps(text: str) -> int:
+    v = int(text)
+    if not 6 <= v <= 510:   # libopus: stereo için 6-510 kbps
+        raise argparse.ArgumentTypeError(f"Opus bit hızı 6-510 kbps arasında olmalı (verilen {v})")
+    return v
+
+
+def _sr(text: str) -> int:
+    v = int(text)
+    if not 8000 <= v <= 192000:
+        raise argparse.ArgumentTypeError(f"örnekleme hızı 8000-192000 Hz arasında olmalı (verilen {v})")
+    return v
 
 
 def pick_rate(files, requested: int | None) -> int:
@@ -89,6 +121,7 @@ def cmd_miksle(args):
     out_dir = Path(args.cikti)
     method = stretch.pick_method(args.esnetme)
     tracks, errs = _analyze(args, out_dir)
+    tracks = drop_short(tracks, errs)
     if len(tracks) < 2:
         sys.exit("Miks için en az 2 çözümlenebilir parça gerekir.")
     energies = ordering.energy_scores(tracks)
@@ -127,7 +160,7 @@ def cmd_miksle(args):
         with ThreadPoolExecutor(max_workers=min(3, len(todo))) as ex:
             for fmt, out, info in ex.map(job, todo):
                 if info is None:
-                    print(f"Uyarı: {fmt.upper()} yazılamadı (ffmpeg ya da kodlayıcı yok).")
+                    print(f"Uyarı: {fmt.upper()} yazılamadı" + ("" if audio_io.have("ffmpeg") else " (ffmpeg yok)") + ".")
                     continue
                 written.append(out.name)
                 enc_info[out.name] = info
@@ -166,7 +199,7 @@ def build_parser():
         p.add_argument("-o", "--cikti", default="otodj_cikti", help="çıktı klasörü (varsayılan: otodj_cikti)")
         p.add_argument("--bpm-aralik", nargs=2, type=float, default=[80.0, 160.0], metavar=("ALT", "UST"),
                        help="BPM bu aralığa katlanır (yarım/çift tempo); varsayılan 80 160")
-        p.add_argument("--sr", type=int, default=None,
+        p.add_argument("--sr", type=_sr, default=None,
                        help="işleme/çıktı örnekleme hızı; verilmezse kaynakların çoğunluğuna göre 44100 ya da 48000")
         p.add_argument("--isci", type=int, default=None, help="paralel analiz işlemi sayısı")
 
@@ -191,7 +224,7 @@ def build_parser():
     pm.add_argument("--bicim", type=_formats, default="flac,mp3",
                     help="çıktı biçim(ler)i, virgülle: wav, flac, mp3, opus (varsayılan flac,mp3: "
                          "kayıpsız ana kopya + her yerde çalan MP3 320). 'ikisi' = wav,mp3")
-    pm.add_argument("--opus-kbps", type=int, default=160,
+    pm.add_argument("--opus-kbps", type=_opus_kbps, default=160,
                     help="Opus bit hızı, kbps (varsayılan 160; VBR)")
     pm.add_argument("--esnetme", choices=["otomatik", "rubberband", "wsola", "resample"], default="otomatik",
                     help="tempo esnetme yöntemi (otomatik: Rubber Band varsa o, yoksa WSOLA)")

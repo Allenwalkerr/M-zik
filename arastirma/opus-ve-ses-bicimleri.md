@@ -121,10 +121,16 @@ Gözlemler:
 Bu, AES TD1004'ün ve Spotify'ın kayıplı kodlama için −1 dBTP tavanı önermesinin nedenidir. Düşük
 bit hızlarında −1 dB'nin bile yetmeyebileceği bilinir; EBU dağıtım önerileri ve Sound On Sound
 −3 dBTP'yi anar. otodj'deki çözüm iki adımlı:
-- **Gerçek tepe sınırlayıcı:** algılama 4x aşırı örneklenmiş sinyalde yapılır (ITU-R BS.1770-4
+- **Gerçek tepe sınırlayıcı:** algılama aşırı örneklenmiş sinyalde yapılır (ITU-R BS.1770-4
   yöntemi), yani tavan artık dBTP. Testte tavanı en çok 0,0009 dB aştı; bu da sonda düzeltiliyor.
+  Not: ilk sürüm tek aşamalı 4x ölçer kullanıyordu. Kalite denetiminde 61 dakikalık gerçek miks
+  ideal bant sınırlı aradeğerle −0,81 dBTP çıktı (ffmpeg −0,90), yani 4x ölçer tepeyi ~0,2 dB
+  eksik okuyordu. Artık ölçer iki aşamalı: hızlı 4x tarama, tavana yakın yerlerde 16x hassas
+  ölçüm. Sınırlayıcı tavanın 0,1 dB altını hedefliyor (ölçerler arası fark payı; bkz.
+  `kalite-denetimi.md`).
 - **Denetimli kayıplı kodlama:** kopya kodlanır, çözülür ve gerçek tepesi ölçülür. Tavanı
-  aşıyorsa fark kadar kısılıp yeniden kodlanır. 26,5 dakikalık miksteki sonuç:
+  aşıyorsa fark kadar kısılıp yeniden kodlanır. 26,5 dakikalık miksteki sonuç (eski 4x ölçerle;
+  güncel sonuçlar `kalite-denetimi.md`'de):
   - MP3 320: −0,43 dB kısıldı → −1,04 dBTP
   - Opus 160: −0,68 dB kısıldı → −0,96 dBTP
 

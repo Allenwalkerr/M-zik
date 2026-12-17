@@ -37,21 +37,40 @@ def _fix_len(y: np.ndarray, n: int) -> np.ndarray:
     return np.pad(y, ((0, 0), (0, n - y.shape[1])))
 
 
+# Rubber Band komut satırı aracı çıktıda 1.0'ı aşan bir örnek görünce işi baştan başlatır ve her
+# seferinde kazancı düşürür ('Clipping detected ... restarting with reduced gain'; -q bunu gizler).
+# Sonuç: parçaya göre değişen 0.3-2.7 dB seviye kaybı ve boşa giden işlem. --ignore-clipping ise
+# çıkışı 1.0'da sert kırpar. Bu yüzden girdinin tepesi esnetmeden önce bu seviyeye indirilir
+# (R3, faz değişimiyle tepeleri ~2 dB artırabiliyor) ve çıktıya aynı oranda geri verilir.
+RB_HEADROOM_DB = -6.0
+
+
 def stretch_rubberband(y: np.ndarray, sr: int, src: np.ndarray, dst: np.ndarray, out_len: int) -> np.ndarray:
+    peak = float(np.abs(y).max()) if y.size else 0.0
+    lim = 10 ** (RB_HEADROOM_DB / 20)
+    scale = lim / peak if peak > lim else 1.0
     with tempfile.TemporaryDirectory(prefix="otodj_rb_") as td:
         td = Path(td)
         fin, fout, fmap = td / "in.wav", td / "out.wav", td / "map.txt"
-        sf.write(fin, np.ascontiguousarray(y.T), sr, subtype="FLOAT")
+        sf.write(fin, np.ascontiguousarray((y * np.float32(scale)).T), sr, subtype="FLOAT")
         # uçlar hariç (Rubber Band ilk/son noktayı kendisi sabitler)
         lines = [f"{int(s)} {int(d)}" for s, d in zip(src[1:-1], dst[1:-1])]
         fmap.write_text("\n".join(lines) + "\n")
         dur = out_len / sr
-        cmd = ["rubberband", "-3", "-q", "-M", str(fmap), "-D", f"{dur:.6f}", str(fin), str(fout)]
+        cmd = ["rubberband", "-3", "-q"]
+        if y.shape[0] == 2:
+            # stereo ortasını birlikte işler: R3 varsayılanı kanalları ayrı işleyip L/R ilintisini
+            # düşürüyordu (gerçek parçalarda 0.98 -> 0.92, 0.84 -> 0.75; mono uyumu bozulur)
+            cmd.append("--centre-focus")
+        cmd += ["-M", str(fmap), "-D", f"{dur:.6f}", str(fin), str(fout)]
         res = subprocess.run(cmd, capture_output=True, check=False)
         if res.returncode != 0:
             raise RuntimeError("rubberband hata verdi: " + res.stderr.decode(errors="replace")[:400])
         out, _ = sf.read(fout, dtype="float32", always_2d=True)
-    return _fix_len(out.T, out_len)
+    out = out.T
+    if scale != 1.0:
+        out = out / np.float32(scale)
+    return _fix_len(out, out_len)
 
 
 def _src_positions(src: np.ndarray, dst: np.ndarray, out_idx: np.ndarray) -> np.ndarray:

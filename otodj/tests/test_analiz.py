@@ -101,3 +101,21 @@ def test_katlamali_izgara_degisken_tempoyu_reddeder():
     for x in times:
         env[int(round(x / hop))] = 1.0
     assert analysis.comb_grid(env, hop, np.array(times), dur) is None
+
+
+def test_ayni_dosyanin_kopyasi_bir_kez_sayilir(tmp_path, monkeypatch):
+    # şarkı.mp3 ve 'şarkı (1).mp3' gibi birebir aynı dosyalar miksi aynı parçayı iki kez çaldırıyordu
+    calls = []
+
+    def fake(job):
+        calls.append(job[0])
+        return job[0], {"bpm": 124.0, "key": "Am", "camelot": "8A", "lufs": -14.0, "grid": "sabit"}, None
+
+    monkeypatch.setattr(analysis, "_analyze_job", fake)
+    for name, data in (("şarkı.wav", b"ayni"), ("şarkı (1).wav", b"ayni"), ("öteki.wav", b"farkli")):
+        (tmp_path / name).write_bytes(data)
+    paths = [tmp_path / "şarkı.wav", tmp_path / "şarkı (1).wav", tmp_path / "öteki.wav"]
+    res, errs = analysis.analyze_many(paths, tmp_path / "a.json", workers=1, log=lambda *a: None)
+    assert sorted(res) == sorted([str(paths[0]), str(paths[2])])
+    assert "kopyası" in errs[str(paths[1])]
+    assert len(calls) == 2

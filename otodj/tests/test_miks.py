@@ -111,9 +111,76 @@ def test_gercek_tepe_sinirlayici():
     assert render.true_peak_db(x) > -0.1                      # gerçek tepe ≈ 0 dBTP
     stats = {}
     y = render.limiter(x.copy(), SR, ceiling_db=-1.0, stats=stats)
-    assert render.true_peak_db(y) <= -1.0 + 1e-3
+    pay = render.OLCER_PAYI_DB                                # ölçerler arası fark payı (0.1 dB)
+    assert render.true_peak_db(y) <= -1.0 - pay + 1e-3
     assert render.true_peak_db(y) > -1.6                      # gereksiz fazla kısmamalı
     assert abs(stats["true_peak_db"] - render.true_peak_db(y)) < 0.01
     # yalnız örnek tepeye bakan eski kip bu sinyale dokunmaz
     z = render.limiter(x.copy(), SR, ceiling_db=-1.0, true_peak=False)
     assert np.allclose(z, x)
+
+
+def test_gercek_tepe_ornekler_arasi():
+    # bant sınırlı darbe, tepesi iki örnek arasında (0.125 örnek kaymış): 4x aşırı örnekleme
+    # ızgarası bu noktayı kaçırıp ~0.1 dB eksik okuyordu; iki aşamalı ölçer (16x hassas) yakalar
+    n = np.arange(-400, 401)
+    w = 0.5 + 0.5 * np.cos(np.pi * n / 401)
+    x = (0.5 * np.sinc(0.7 * (n - 0.125)) * w).astype(np.float32)
+    assert abs(render.true_peak_db(np.vstack([x, x])) - 20 * np.log10(0.5)) < 0.03
+
+
+def _yuksek_parca(sec=24.0, peak_db=3.0):
+    y, _ = synth.make_track(124.0, 9, "minor", seed=3, sections=(("main", 48),))
+    y = y[:, :int(sec * SR)]
+    return y * np.float32(10 ** (peak_db / 20) / np.abs(y).max())
+
+
+@pytest.mark.skipif("rubberband" not in stretch.available_methods(), reason="rubberband yok")
+def test_rubberband_seviyeyi_korur():
+    # tepesi 0 dBFS'i aşan girdi: Rubber Band CLI kırpılma görünce kazancı düşürüp baştan başlıyordu
+    # (gerçek parçalarda 0.3-2.7 dB kayıp); şimdi girdi önce kısılıp sonra geri yükseltiliyor
+    y = _yuksek_parca()
+    n = y.shape[1]
+    out_len = int(n * 1.04)
+    src = np.array([0, n // 2, n])
+    dst = np.array([0, out_len // 2, out_len])
+    z = stretch.stretch(y, SR, src, dst, out_len, "rubberband")
+    d = analysis.integrated_loudness(z, SR) - analysis.integrated_loudness(y, SR)
+    assert abs(d) < 0.6, d
+    assert np.abs(z).max() > 1.0          # 1.0'da kırpılmamış (kayan noktalı yol)
+
+
+@pytest.mark.skipif("rubberband" not in stretch.available_methods(), reason="rubberband yok")
+def test_rubberband_stereo_ilintisini_korur():
+    # R3 varsayılanı kanalları ayrı işleyip L/R ilintisini düşürüyordu (bu sinyalde 0.978 -> 0.943;
+    # gerçek parçalarda 0.982 -> 0.924); --centre-focus ile korunuyor (0.980)
+    from scipy.signal import butter, sosfilt
+    y, _ = synth.make_track(124.0, 9, "minor", seed=3, sections=(("main", 48),))
+    m = y[:, :int(20 * SR)].mean(axis=0)
+    rng = np.random.default_rng(1)
+    sos = butter(2, [300, 6000], btype="band", fs=SR, output="sos")
+    n1, n2 = (sosfilt(sos, rng.standard_normal(m.size)) for _ in range(2))
+    k = 0.15 * np.std(m) / np.std(n1)
+    x = np.vstack([m + k * n1, m + k * n2]).astype(np.float32)
+    x *= np.float32(0.5 / np.abs(x).max())
+    beats = (np.arange(0.2, x.shape[1] / SR - 0.2, 60 / 124.0) * SR).astype(int)
+    src = np.r_[0, beats, x.shape[1]]
+    dst = np.r_[0, (beats * 1.04).astype(int), int(x.shape[1] * 1.04)]
+    z = stretch.stretch(x, SR, src, dst, int(dst[-1]), "rubberband")
+    c_in, c_out = np.corrcoef(x)[0, 1], np.corrcoef(z)[0, 1]
+    assert c_out > c_in - 0.015, (c_in, c_out)
+
+
+@pytest.mark.parametrize("method", stretch.available_methods())
+def test_esnetme_ses_yuksekligini_korur(tmp_path, method):
+    # _stretch_one: parça hedef LUFS'a eşitlenir, esnetici seviyeyi değiştirse de çıkış hedefte kalır
+    y = _yuksek_parca()
+    p = tmp_path / "x.wav"
+    sf.write(p, y.T, SR, subtype="FLOAT")
+    dur = y.shape[1] / SR
+    beats = np.arange(0.2, dur - 0.2, 60 / 124.0)
+    track = {"path": str(p), "lufs": analysis.integrated_loudness(y, SR), "title": "x"}
+    plan = planner.TrackPlan(track, beats, 0, len(beats) - 1, 0.0, dur, out_beats=beats * 1.04,
+                             out_start=0.0, out_end=dur * 1.04)
+    z = render._stretch_one(plan, SR, method, -14.0)
+    assert abs(analysis.integrated_loudness(z, SR) + 14.0) < 0.1, method

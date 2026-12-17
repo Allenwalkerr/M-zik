@@ -651,12 +651,17 @@ def analyze_many(paths, cache_file: Path | None, sr: int = 44100, bpm_range=(80.
     tag = f"{sr}|{bpm_range[0]}|{bpm_range[1]}"
     ids = {}
     todo = []
+    first = {}          # içerik kimliği -> ilk yol: aynı dosyanın kopyaları miksi iki kez çalmasın
+    results, errors = {}, {}
     for p in paths:
         fid = file_id(p) + "|" + tag
+        if fid in first:
+            errors[str(p)] = f"aynı dosyanın kopyası ({Path(first[fid]).name}), atlandı"
+            continue
+        first[fid] = str(p)
         ids[str(p)] = fid
         if fid not in cache:
             todo.append(str(p))
-    results, errors = {}, {}
     if todo:
         workers = workers or max(1, min(len(todo), (os.cpu_count() or 2)))
         log(f"Analiz: {len(todo)} dosya ({workers} işlemci)…")
@@ -677,7 +682,7 @@ def analyze_many(paths, cache_file: Path | None, sr: int = 44100, bpm_range=(80.
         if workers != 1:
             ex.shutdown()
     for p in paths:
-        fid = ids[str(p)]
+        fid = ids.get(str(p))
         if fid in cache:
             r = dict(cache[fid])
             r["path"] = str(p)

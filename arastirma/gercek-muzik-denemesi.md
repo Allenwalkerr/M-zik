@@ -20,6 +20,14 @@ burada. Lisanslar ve atıflar aşağıda.
 | Gerçek tepe | ana kopya −1,00 dBTP; MP3 −0,98, Opus −1,09 dBTP (−0,44 / −0,69 dB kısılarak) |
 | Boyut (61 dk) | FLAC 677 MB, MP3 320 147 MB, Opus 160 86 MB |
 
+> **Kalite denetiminden sonra (aynı gün).** Bu tablodaki sayılar ilk miksin. Kalite denetimi
+> (`kalite-denetimi.md`) iki önemli hata buldu ve düzeltti: Rubber Band seviyeyi parçaya göre
+> 0,3–2,9 dB düşürüyordu ve gerçek tepe ölçeri başka ölçerlere göre 0,1–0,2 dB eksik okuyordu.
+> Aynı parçalar ve planla yeniden üretilen miks: −14,03 LUFS (önce −15,56), parça gövdeleri
+> −13,67 … −14,75 LUFS (önce −14,28 … −16,66), gerçek tepe ffmpeg'de −1,06 dBTP (önce −0,90).
+> −101 ms ölçülen 1. geçiş artık +1,4 ms; öbür geçişler en çok 0,3 ms farkla aynı. 1. ve 3. geçiş yine
+> de dinlenerek doğrulanmalı.
+
 ## Denemenin ortaya çıkardığı iki hata (düzeltildi)
 
 1. **Hafif kayan faz → "değişken" ızgara** ("resize your mind", 126 BPM).

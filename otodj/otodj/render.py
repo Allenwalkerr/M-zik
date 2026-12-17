@@ -6,8 +6,8 @@ import numpy as np
 from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
 from scipy.signal import butter, sosfiltfilt
 
-from . import audio_io, stretch
-from .peaks import _TP_PAD, true_peak_db, true_peak_env  # noqa: F401 (render.true_peak_db dışa açık)
+from . import analysis, audio_io, stretch
+from .peaks import _TP_PAD, HASSAS_PAY_DB, OLCER_PAYI_DB, true_peak_db, true_peak_env  # noqa: F401 (render.true_peak_db dışa açık)
 from .planner import TrackPlan, Transition
 
 LOW_HZ = 200.0
@@ -123,7 +123,7 @@ def apply_echo(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: int, ba
 
 def limiter(x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: float = 5.0,
             release_ms: float = 120.0, block: int = 32, true_peak: bool = True,
-            stats: dict | None = None) -> np.ndarray:
+            stats: dict | None = None, margin_db: float | None = None) -> np.ndarray:
     """İleri bakışlı tepe sınırlayıcı (yerinde çalışır).
 
     Kazanç 32 örneklik bloklarda hesaplanır: g = min(1, c / komşu blokların tepesi),
@@ -132,12 +132,17 @@ def limiter(x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: floa
     üç komşunun en küçüğüyle sınırlanmış blok kazançları arasında yapılır; böylece
     her örnekte g <= c/|x| korunur. Bellek: blok sayısı kadar (sinyal boyunun 1/32'si).
 
-    true_peak=True: algılama 4x aşırı örneklenmiş (örnekler arası) tepeye göre yapılır, tavan
-    dBTP olur. Kayıplı kodlayıcılar (MP3/AAC/Opus) tepeleri yükseltebildiği için AES TD1004
-    ve yayın servisleri -1 dBTP önerir. Kazanç yavaş değiştiğinden sonuç tavanı ancak çok
-    az aşabilir; sonda ölçülür ve gerekirse tüm miks o kadar kısılır.
+    true_peak=True: algılama aşırı örneklenmiş (örnekler arası) tepeye göre yapılır, tavan dBTP
+    olur (tavana 1 dB yaklaşan yerlerde 16x hassas ölçüm, bkz. peaks.py). Kayıplı kodlayıcılar
+    (MP3/AAC/Opus) tepeleri yükseltebildiği için AES TD1004 ve yayın servisleri -1 dBTP önerir.
+    Kazanç yavaş değiştiğinden sonuç tavanı ancak çok az aşabilir; sonda ölçülür ve gerekirse
+    tüm miks o kadar kısılır. Gerçek tepe kipinde iç hedef tavanın margin_db (varsayılan
+    OLCER_PAYI_DB = 0,1 dB) altıdır: başka ölçerler (ör. ffmpeg) örnekler arası tepeyi birkaç
+    yüzdebir dB yüksek okuyabilir.
     """
-    c = np.float32(10 ** (ceiling_db / 20))
+    if margin_db is None:
+        margin_db = OLCER_PAYI_DB if true_peak else 0.0
+    c = np.float32(10 ** ((ceiling_db - margin_db) / 20))
     n = x.shape[1]
     nb = (n + block - 1) // block
     peak = np.zeros(nb, dtype=np.float32)
@@ -145,7 +150,8 @@ def limiter(x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: floa
     for a in range(0, n, CH):
         if true_peak:
             lo, hi = max(0, a - _TP_PAD), min(n, a + CH + _TP_PAD)
-            seg = true_peak_env(x[:, lo:hi])[a - lo:a - lo + min(CH, n - a)]
+            seg = true_peak_env(x[:, lo:hi], precise_above=float(c) * 10 ** (-HASSAS_PAY_DB / 20))
+            seg = seg[a - lo:a - lo + min(CH, n - a)]
         else:
             seg = np.abs(x[:, a:a + CH]).max(axis=0)
         m = len(seg)
@@ -264,7 +270,13 @@ def _stretch_one(p: TrackPlan, sr: int, method: str, target_lufs: float) -> np.n
     out_len = int(round((p.out_end - p.out_start) * sr))
     src[-1] = seg.shape[1]
     dst[-1] = out_len
-    return stretch.stretch(seg, sr, src, dst, out_len, method)
+    out = stretch.stretch(seg, sr, src, dst, out_len, method)
+    # Esnetici seviyeyi biraz değiştirebilir (Rubber Band R3 gerçek parçalarda ~0.3 dB düşürüyor);
+    # aynı müziğin süresi değiştiği için ses yüksekliği aynı kalmalı: kaynak bölüme geri eşitle.
+    l_in, l_out = analysis.integrated_loudness(seg, sr), analysis.integrated_loudness(out, sr)
+    if l_in > -69.0 and l_out > -69.0 and abs(l_in - l_out) > 0.05:
+        out *= np.float32(10 ** (float(np.clip(l_in - l_out, -6.0, 6.0)) / 20))
+    return out
 
 
 def render_mix(plans: list[TrackPlan], trans: list[Transition], sr: int, method: str,
