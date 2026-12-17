@@ -160,3 +160,77 @@ Araştırma tarihi: 17 Aralık 2026. Her kaynak için ne kadarının okunduğu v
 - z2dIkfBVKBs | Что нужно, чтобы стать диджеем? | PRO STEREO DJ school | 6,454
 - zJJNzyimrbU | How to be a DJ for beginners (IT'S VERY EASY) 🎧🔥 | DJ Cejo | 186,971
 - zfIqlIHhGuc | [DJ MIX] How to Mix Songs for Beginner DJs - Part 1 - How to Use the Faders and Knobs | ジョンピーチ🍑 | 94,970
+
+## F. Ek okumalar (17 Aralık 2026, 2. tur)
+
+### Akademik kaynaklar (tamamı okundu; kaynakçalar atlandı)
+- **Kim, Choi, Sacks, Yang & Nam (2020), ISMIR, arXiv:2008.10267.** 1001Tracklists'ten alınan 1.557 miks incelenmiş.
+  - Veri: 13.728 benzersiz parça, 24.202 çalınmış parça, 20.765 geçiş. Mikslerin ortalaması 60,5 dk, ortalama 15,5 parça ve 12,9 geçiş. Çoğunluk house ve trance; ortalama tempo 127 BPM.
+  - Tempo değişikliği: parçaların %86,1'inde %5'ten az, %94,5'inde %10'dan az, %98,6'sında %20'den az.
+  - Ton aktarımı (transpozisyon) parçaların yalnızca %2,5'inde var; bunların %94,3'ü tek yarım ton. Yani master tempo (key lock) çoğunlukla açık.
+  - Geçiş uzunluklarının dağılımı her 32 vuruşta bir tepe yapıyor (cümle yapısı).
+  - Cue noktası uyumu: farklı DJ'lerin aynı parçada seçtiği cue noktaları %23,6 oranında birebir aynı, %40,4'ünde 1 ölçü içinde, %73,6'sında 8 ölçü içinde, %86,2'sinde 16 ölçü içinde.
+  - İnsanların işaretlediği parça sınırları en çok cue-in noktasına denk geliyor (%52). İnsanlar arası sınır anlaşmazlığının standart sapması yaklaşık 9 sn.
+  - Sınırlılık: yöntem techno'da zayıf kalıyor.
+- **Ishizaki, Hoashi & Takishima (2009), ISMIR.** 96 denekle tempo deneyi.
+  - Rahatsızlığın başladığı ortalama faktörler: hızlandırmada 1,227, yavaşlatmada 0,852. İnsanlar yavaşlatmaya daha duyarlı.
+  - Rahatsızlık en çok 1,10 ve 0,90 civarında başlıyor; bu "katı aralık" olarak tanımlanmış.
+  - Rahatsızlık fonksiyonu: L = a(f−1) (f>1 için), L = b(1/f−1) (f<1 için); a=0,765, b=1.
+  - İkili ayar önerisi: tek parçayı ayarlamak yerine iki parçayı ortada buluşturmak.
+  - Çift/yarım tempo eşleşmesi mümkün: 60 ve 120 BPM için f=1.
+  - Güçlü vuruşun zayıf vuruşla çakışması da rahatsızlık yaratıyor.
+  - 27 kişilik değerlendirmede önerilen yöntem daha iyi bulunmuş (p<0,001).
+- **Gebhardt, Davies & Seeber (2016), Applied Sciences 6(5):123.** 34 dinleyici; 10 miks × 5 koşul.
+  - Ton eşleştirme (Traktor) ve pürüzlülüğü (roughness) en aza indiren pitch kaydırma, hiç kaydırmamaktan açıkça daha iyi bulunmuş.
+  - Hoşluk açısından minimum pürüzlülük Traktor'dan daha iyi (p<0,05).
+  - Traktor'un ton tespiti uzmanla 20 parçanın yalnızca 6'sında uyuşmuş. Kısa kesit ile parçanın tamamı için verilen ton 20'de 8 kez aynı çıkmış.
+- **Reitsamer (2011), Dancecult 3(1):28–43.** Viyana; 18 DJ (8 kadın, 10 erkek, 18–42 yaş), DJ'lik ve prodüksiyondan geçinenler.
+  - Hepsi yerel kulüp ve barlarda başlamış. 18 kişiden 17'si başlangıçta hem DJ hem gece organizatörü olmuş; tek istisna plakçıda çalışarak çevre edinmiş.
+  - Ekibe (crew) katılmak kariyerde dönüm noktası. Bir katılımcının sözü: "practice, practice, practice, persevere… get lucky".
+  - Kadın DJ'ler erkek ağlarına giremediklerini, bu yüzden kendi gecelerini kurduklarını anlatıyor.
+  - Bir promoter, tanınmamış DJ'leri "risk" olarak görüyor; prodüktör ve tam zamanlı olmalarını şart koşuyor.
+  - İlk plak "2 yıl sürdü". 18 kişiden 7'si kendi plak şirketini kurmuş. Satışlar 100–3.000 adet ve kâr yok; ama plak çıkarmak booking ve itibar getiriyor.
+  - Ücretler: drum 'n' bass DJ'leri Avusturya'da 300 €'ya kadar, yurt dışında 500–1.000 € (nadiren 3.000 €). Techno'da Avusturya'da 300 €, Avrupa'da 5.000 €'ya kadar.
+  - "Me Inc." ifadesi; kendini pazarlama çok zaman alıyor.
+- **Gavanas & Attias (2011), Dancecult DJ özel sayısının girişi.**
+  - The Saint'in (New York) DJ'leri, house'ta baskın hale gelen "uzun ve yumuşak harmanlama" tarzının öncüsü.
+  - Kadın DJ'ler erkek ağlarında görmezden geliniyor (Stockholm örneği de var).
+- **van Veen & Attias, "Off the Record" Bölüm 1 (2011) ve Bölüm 2 (2012), Dancecult.**
+  - van Veen: virtüözlük riske dayanır. Kulakla beatmatching Suzuki keman eğitimine benzer. "İki plak boyunca miksi tutamıyorsan kötüsün." Kendisi sync'e hiç basmıyor ve ekranı arkasına koyuyor.
+  - Attias: düzenli çalışan biri için beatmatching "sync'ten sadece biraz zor". Sync de doğru beatgrid ister; dubstep ve dnb'de otomatik grid %5–10 oranında yanlış. "Beatmatching matematiktir"; risk asıl parça seçimindedir. Beatmatching doğaçlama için ne gerekli ne yeterli.
+  - DJTechTools'un cue juggling yarışmasında snap ve quantize'ın kapalı olması şart koşulmuş.
+- **Hansen (2010), KTH doktora tezi, 5–7. bölümler.**
+  - 123 DJ'lik anket (2009; katılımcıların %61'i scratch yapıyor, örneklem scratch'e kayık). Mix yapanlar %93, prodüksiyon yapanlar %37, radyo %12, rapçiye eşlik %11, grupla çalan %5.
+  - Kendini turntablist sayanlar toplamın %22'si, scratch yapanların %57'si. Yarışanlar %7. Scratch yapanların %77'si hiç nota kullanmamış.
+  - Teknik bilgisi: >50 teknik %11, 10–50 teknik %40, <10 teknik %26, "teknik düşünmeden scratch" %23.
+  - Tipik iki elli teknik: ileri-geri plak hareketi ile senkron crossfader; sekizlik notadan kısa; 30–40° hareket; tek atak (single-onset) vokal örnek.
+  - Q-Bert'in Scratchlopedia'sı 100 teknik tanımlıyor. 228 scratch solosunun 176'sında vokal örnek kullanılmış.
+  - DVS kullanımı: scratch yapanların %60'ı, yapmayanların %29'u.
+- **Karıcı (2008), Erciyes Üniv. SBE Dergisi 24:121–127; 2004 İzmir saha çalışması.**
+  - Türkiye kulüp kültürünün başlangıcı: Maslak 2019 (1993), Radio 2019, Hip Hop Productions / J&R festivali (1997).
+  - Gece yapısı: warm-up DJ 23–24'te başlayıp 02:00'ye kadar çalıyor, ardından guest DJ geliyor; saatleri organizatör belirliyor.
+  - Parça seçimini mekân, kalabalık, saat ve kimden önce/sonra çalındığı belirliyor.
+  - İzmir'de resident DJ yok, 2–3 DJ var.
+- **Arslan & Ergun (2023), Eurasian Journal of Music and Dance 21:106–124.**
+  - EDM formu: intro, verse, loop, bridge, drop, break, outro.
+  - "Şarkı / duygu haritası" yöntemi (Snoman 2009 üzerinden Paul van Dyk).
+  - Festival kalitesini DJ ile seyirci arasındaki etkileşim belirliyor.
+- **Ben UFO, RBMA Tokyo 2014 konferansı (transkript).**
+  - Başlangıç: arkadaşının odasındaki pikaplar; öğrenci radyosu reddedince internet radyosu (2007).
+  - 7 yıl boyunca haftalık radyo: "kariyerimi kurarken muhtemelen en değerli şey".
+  - Küçük, arkadaşların birbirine çaldığı gecelerle başlamış. 19 yaşında masum bir mektupla distribütör bulmuş.
+  - Kendisi prodüksiyon yapmıyor. Uzmanlaşma mı eklektiklik mi: "ikisinin de değeri var".
+  - Youngsta 2 saatlik setlerde yalnızca 4–5 prodüktörün müziğini çalarmış.
+  - 3.000 kişilik festivalde 2.500 kişi gitmiş. "Müzik bağlamsaldır."
+  - Öz eleştiri yaptıkça zamanla etkilendiklerinden ayrışırsın.
+
+### Dergi ve sektör yazıları
+- **Mixed In Key resmî rehberi (ticari kaynak):** Camelot kuralları; aynı kod, ±1 sayı ya da A↔B geçişi. Enerji seviyesi 1–10.
+- **Digital DJ Tips, "muddy mix" yazısı (Morse, 2026):** Gelen parçanın bas EQ'su kısılır. İki cümle (2×8 ölçü) sonra, yeni cümlenin başında baslar takas edilir. Alternatif olarak stem ile bas kapatılır.
+- **Mixmag, "Watch the throne" (2015):** Warm-up'ta peak-time parçası çalınmamalı; tempo ve enerji içerideki kişi sayısına göre ayarlanır. 45–60 dakikalık slotlar ve kalabalık line-up'lar tempo dengesini (pacing) bozuyor.
+- **Sub Club, Glasgow (2013):** Warm-up'ta tempo ve ses düzeyi yavaşça yükseltilir.
+
+### Erişilemeyenler (2. tur)
+- **Bot kontrolü (aşılmadı):** Greasley & Prior (2013, EMR; Hull deposu Cloudflare, EMR sitesi Anubis), Hansen'ın EMR'daki yanıtı (core.ac.uk), Vande Veire & De Bie (2018, Springer). Red Bull warm-up rehberi 403 verdi.
+- **Japonca (J-STAGE):** Yalnızca mühendislik makaleleri bulundu (otomatik DJ sistemleri); pratiğe dair çalışma yok.
+- **Çince:** Akademik veritabanı taranmadı.
