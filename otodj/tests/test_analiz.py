@@ -1,0 +1,55 @@
+"""Sentetik parçalarda analiz doğruluğu (doğru cevap biliniyor)."""
+import numpy as np
+import pytest
+
+from otodj import analysis, synth
+
+CASES = [
+    # bpm, ton, kip, ön boşluk (s), anakruz vuruşu, yoğunluk
+    (124.0, 9, "minor", 0.25, 0, 1),
+    (128.0, 0, "major", 0.60, 2, 2),
+    (123.4, 7, "minor", 1.37, 0, 2),
+    (132.5, 5, "minor", 0.00, 3, 1),
+    (118.0, 2, "major", 0.10, 1, 2),
+]
+
+
+@pytest.fixture(scope="module")
+def results():
+    out = []
+    for i, (bpm, pc, mode, lead, pick, dens) in enumerate(CASES):
+        y, tr = synth.make_track(bpm, pc, mode, lead_in=lead, pickup_beats=pick, density=dens, seed=i,
+                                 sections=(("intro", 32), ("main", 64), ("break", 32), ("main", 32),
+                                           ("outro", 32)))
+        out.append((tr, analysis.analyze_signal(y, 44100)))
+    return out
+
+
+def test_bpm(results):
+    for tr, r in results:
+        assert r["bpm"] == pytest.approx(tr["bpm"], abs=0.02)
+        assert r["grid"] == "sabit"
+
+
+def test_vurus_fazi(results):
+    for tr, r in results:
+        P = 60 / tr["bpm"]
+        b = np.array(r["beats"])
+        err = ((b - tr["first_beat"] + P / 2) % P) - P / 2
+        assert np.abs(err).max() < 0.005, f"{tr['bpm']}: en büyük faz hatası {np.abs(err).max() * 1000:.1f} ms"
+
+
+def test_olcu_ve_cumle_basi(results):
+    for tr, r in results:
+        P = 60 / tr["bpm"]
+        b = np.array(r["beats"])
+        db_err = ((b[r["downbeat"]] - tr["first_downbeat"] + 2 * P) % (4 * P)) - 2 * P
+        ph_err = ((b[r["phrase"]] - tr["phrase_start"] + 16 * P) % (32 * P)) - 16 * P
+        assert abs(db_err) < 0.01
+        assert abs(ph_err) < 0.01
+
+
+def test_yari_cift_tempo_katlama():
+    y, tr = synth.make_track(70.0, 0, "minor", sections=(("main", 64),), seed=9)
+    r = analysis.analyze_signal(y, 44100, bpm_range=(80, 160))
+    assert r["bpm"] == pytest.approx(140.0, abs=0.05)

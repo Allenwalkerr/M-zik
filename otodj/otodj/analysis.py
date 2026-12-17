@@ -1,0 +1,570 @@
+"""Parça analizi: vuruş ızgarası, BPM, ölçü/cümle başı, ton, enerji, ses yüksekliği."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+from . import audio_io, camelot
+
+ANALYSIS_VERSION = 5
+SR_A = 22050          # analiz örnekleme hızı
+HOP = 256             # vuruş takibi için (11.6 ms)
+HOP_FINE = 32         # faz inceltme için (1.45 ms)
+HOP_FEAT = 512        # kroma/enerji için
+HOP_KICK = 64         # bas davul zarfı için (2.9 ms)
+# Başlangıç zarfı tepesi, gerçek vuruş anından sistematik olarak biraz önce
+# çıkıyor (512 örneklik pencere yarısı kadar erken 'görüyor'). Sentetik
+# davullarla ölçülen ortalama sapma; iki parça arasındaki göreli hizayı
+# etkilemez, yalnızca mutlak zamanı düzeltir.
+ONSET_BIAS = 0.0092
+
+
+# --------------------------------------------------------------------------- ızgara
+
+def _incremental_index(t: np.ndarray, period: float) -> np.ndarray:
+    """Takip edilen vuruşlara tam sayı dizin ver; atlanan vuruşlar boşluk bırakır."""
+    idx = np.zeros(len(t), dtype=int)
+    for k in range(1, len(t)):
+        idx[k] = idx[k - 1] + max(1, int(round((t[k] - t[k - 1]) / period)))
+    return idx
+
+
+def fit_grid(beat_times: np.ndarray, dur: float):
+    """Sabit tempolu ızgara uydurmayı dener.
+
+    Dönüş: (beats, kind, rms_residual_s). kind = 'sabit' ya da 'degisken'.
+    """
+    t = np.asarray(beat_times, dtype=float)
+    if len(t) < 16:
+        return t, "degisken", float("nan")
+    period = float(np.median(np.diff(t)))
+    idx = _incremental_index(t, period)
+    keep = np.ones(len(t), dtype=bool)
+    for _ in range(4):
+        b, a = np.polyfit(idx[keep], t[keep], 1)
+        res = t - (a + b * idx)
+        mad = np.median(np.abs(res[keep])) + 1e-4
+        keep = np.abs(res) < max(0.025, 4 * mad)
+    b, a = np.polyfit(idx[keep], t[keep], 1)
+    res = t[keep] - (a + b * idx[keep])
+    rms = float(np.sqrt(np.mean(res ** 2)))
+    frac = keep.mean()
+    if frac >= 0.85 and rms <= 0.015:
+        k0 = int(np.ceil(-a / b))
+        k1 = int(np.floor((dur - 1e-3 - a) / b))
+        k = np.arange(k0, k1 + 1)
+        return a + b * k, "sabit", rms
+    # değişken: dizinlere göre ara değerle doldur, hafif yumuşat
+    full_idx = np.arange(idx[keep][0], idx[keep][-1] + 1)
+    tt = np.interp(full_idx, idx[keep], t[keep])
+    if len(tt) >= 9:
+        from scipy.signal import savgol_filter
+        tt = savgol_filter(tt, 9, 1)
+    return tt, "degisken", rms
+
+
+def _env_at(env: np.ndarray, hop_s: float, times: np.ndarray) -> np.ndarray:
+    pos = times / hop_s
+    return np.interp(pos, np.arange(len(env)), env, left=0.0, right=0.0)
+
+
+def offbeat_fix(beats: np.ndarray, env_kick: np.ndarray, hop_s: float):
+    """Arka vuruşa (offbeat) kilitlenmeyi düzeltir.
+
+    env_kick: vurmalı (HPSS) bileşenin 120 Hz altı başlangıç zarfı = bas davul.
+    Sentetik testte doğru vuruşta bu zarf arka vuruştakinin 1.6-4.4 katıydı;
+    ham bas bandı ise arka vuruştaki bas notaları yüzünden yanıltıcıydı.
+    Dönüş: (beats, kaydırıldı_mı, oran)
+    """
+    if len(beats) < 4:
+        return beats, False, float("nan")
+    from scipy.ndimage import maximum_filter1d
+    period = float(np.median(np.diff(beats)))
+    # ızgara faz inceltmesinden sonra çağrılır; küçük kalan kaymalar için ±8 ms içindeki tepe
+    env_m = maximum_filter1d(env_kick, size=2 * int(round(0.008 / hop_s)) + 1)
+    s0 = _env_at(env_m, hop_s, beats).sum()
+    s_half = _env_at(env_m, hop_s, beats + period / 2).sum()
+    ratio = float(s0 / (s_half + 1e-12))
+    if ratio < 0.8:
+        b = beats + period / 2
+        if beats[0] - period / 2 >= 0:
+            b = np.concatenate([[beats[0] - period / 2], b])
+        return b, True, ratio
+    return beats, False, ratio
+
+
+def refine_phase(beats: np.ndarray, env_full: np.ndarray, env_low: np.ndarray, hop_s: float):
+    """Izgarayı ince başlangıç zarfının tepelerine kaydırır (±30 ms)."""
+    if len(beats) < 4:
+        return beats
+    env = env_full / (env_full.max() + 1e-9) + env_low / (env_low.max() + 1e-9)
+    deltas = np.arange(-0.030, 0.0305, 0.0005)
+    scores = np.array([_env_at(env, hop_s, beats + d).sum() for d in deltas])
+    # yumuşatılmış tepe (gürültüye karşı 3 noktalı ortalama)
+    sm = np.convolve(scores, np.ones(5) / 5, mode="same")
+    d = float(deltas[int(np.argmax(sm))])
+    out = beats + d
+    return out[out >= 0]
+
+
+def local_peaks(beats: np.ndarray, env: np.ndarray, hop_s: float, win_s: float = 0.012):
+    """Her vuruşun ±win_s çevresindeki zarf tepesi (parabolik ara değerli) ve tepe yüksekliği."""
+    w = max(2, int(round(win_s / hop_s)))
+    c = np.round(beats / hop_s).astype(int)
+    idx = c[:, None] + np.arange(-w, w + 1)[None, :]
+    valid = (idx >= 1) & (idx < len(env) - 1)
+    idx = np.clip(idx, 1, len(env) - 2)
+    vals = np.where(valid, env[idx], -np.inf)
+    k = np.argmax(vals, axis=1)
+    rows = np.arange(len(beats))
+    i = idx[rows, k]
+    y0, y1, y2 = env[i - 1], env[i], env[i + 1]
+    den = y0 - 2 * y1 + y2
+    off = np.where(np.abs(den) > 1e-12, 0.5 * (y0 - y2) / np.where(den == 0, 1, den), 0.0)
+    off = np.clip(off, -0.5, 0.5)
+    t = (i + off) * hop_s
+    h = np.where(np.isfinite(vals[rows, k]), y1, 0.0)
+    return t, h
+
+
+def refine_grid(beats: np.ndarray, env: np.ndarray, hop_s: float, kind: str) -> np.ndarray:
+    """Vuruş başına tepe bulup ızgarayı yeniden uydurur (eğim + kayma, ms altı)."""
+    if len(beats) < 8:
+        return beats
+    t, h = local_peaks(beats, env, hop_s)
+    good = h > 0.3 * np.median(h[h > 0]) if np.any(h > 0) else np.zeros(len(h), bool)
+    if kind == "sabit" and good.sum() >= 8:
+        k = np.arange(len(beats))
+        keep = good.copy()
+        for _ in range(3):
+            b, a = np.polyfit(k[keep], t[keep], 1, w=np.sqrt(h[keep]))
+            res = t - (a + b * k)
+            keep = good & (np.abs(res) < 0.006)
+            if keep.sum() < 8:
+                return beats
+        return a + b * k
+    out = beats.copy()
+    out[good] = t[good]
+    return out
+
+
+def fold_bpm(beats: np.ndarray, lo: float, hi: float, env: np.ndarray, hop_s: float):
+    """BPM'i [lo, hi) aralığına katla (yarım/çift tempo)."""
+    for _ in range(4):
+        if len(beats) < 4:
+            break
+        bpm = 60.0 / float(np.median(np.diff(beats)))
+        if bpm < lo:
+            mids = (beats[:-1] + beats[1:]) / 2
+            beats = np.sort(np.concatenate([beats, mids]))
+        elif bpm >= hi:
+            a, b = beats[0::2], beats[1::2]
+            sa, sb = _env_at(env, hop_s, a).mean(), _env_at(env, hop_s, b).mean()
+            beats = a if sa >= sb else b
+        else:
+            break
+    return beats
+
+
+# --------------------------------------------------------------------------- vuruşa eşzamanlı öznitelikler
+
+def beat_sync(F: np.ndarray, frame_times: np.ndarray, beats: np.ndarray) -> np.ndarray:
+    """F: (d, n_frames). Her vuruş aralığının ortalaması: (n_beats, d)."""
+    if len(beats) == 0:
+        return np.zeros((0, F.shape[0]))
+    period = float(np.median(np.diff(beats))) if len(beats) > 1 else 0.5
+    edges = np.append(beats, beats[-1] + period)
+    fi = np.searchsorted(frame_times, edges)
+    fi = np.clip(fi, 0, F.shape[1])
+    cs = np.concatenate([np.zeros((F.shape[0], 1)), np.cumsum(F, axis=1)], axis=1)
+    out = np.zeros((len(beats), F.shape[0]))
+    for i in range(len(beats)):
+        a, b = fi[i], max(fi[i + 1], fi[i] + 1)
+        b = min(b, F.shape[1])
+        if b > a:
+            out[i] = (cs[:, b] - cs[:, a]) / (b - a)
+    return out
+
+
+def _z(x):
+    x = np.asarray(x, dtype=float)
+    s = x.std()
+    return (x - x.mean()) / s if s > 1e-12 else np.zeros_like(x)
+
+
+def downbeat_phase(chroma_b: np.ndarray, low_db: np.ndarray, rms_db: np.ndarray, active) -> int:
+    """Ölçü başı fazı (0..3): armoni değişimi + bas/enerji girişi en güçlü olan faz."""
+    n = len(chroma_b)
+    if n < 8:
+        return 0
+    c = chroma_b / (np.linalg.norm(chroma_b, axis=1, keepdims=True) + 1e-9)
+    chg = np.zeros(n)
+    chg[1:] = 1 - np.sum(c[1:] * c[:-1], axis=1)
+    low_on = np.zeros(n)
+    low_on[1:] = np.maximum(0, np.diff(low_db))
+    rms_on = np.zeros(n)
+    rms_on[1:] = np.maximum(0, np.diff(rms_db))
+    feat = _z(chg) + 0.5 * _z(low_on) + 0.5 * _z(rms_on)
+    feat = np.where(active, feat, 0.0)
+    scores = [feat[p::4].mean() for p in range(4)]
+    return int(np.argmax(scores))
+
+
+def novelty_curve(F: np.ndarray, w: int = 16) -> np.ndarray:
+    """Vuruş öznitelik matrisinde (n, d) önceki/sonraki w vuruşun ortalama farkı."""
+    n = len(F)
+    Z = (F - F.mean(0)) / (F.std(0) + 1e-9)
+    cs = np.vstack([np.zeros((1, Z.shape[1])), np.cumsum(Z, axis=0)])
+    nov = np.zeros(n)
+    # yalnızca iki pencere de dolu iken (parça kenarlarındaki sessizlik sahte tepe üretmesin)
+    for i in range(w, n - w + 1):
+        before = (cs[i] - cs[i - w]) / w
+        after = (cs[i + w] - cs[i]) / w
+        nov[i] = np.linalg.norm(after - before)
+    return nov
+
+
+def phrase_phase(nov: np.ndarray, hf_on: np.ndarray, db: int, phrase: int = 32) -> int:
+    """Cümle başı fazı: db ile uyumlu (db + 4k) adaylar arasından yenilik toplamı en yüksek olan."""
+    n = len(nov)
+    feat = _z(nov) + 0.5 * _z(hf_on)
+    edge = np.zeros(n, dtype=bool)
+    edge[:4] = True
+    edge[max(0, n - 4):] = True
+    feat = np.where(edge, 0.0, feat)
+    best, best_s = db, -np.inf
+    for q in range(db % 4, phrase, 4):
+        s = feat[q::phrase].mean() if len(feat[q::phrase]) else -np.inf
+        if s > best_s:
+            best, best_s = q, s
+    return int(best)
+
+
+# --------------------------------------------------------------------------- bellek dostu spektrum
+
+def stft_power_chunks(y: np.ndarray, n_fft: int, hop: int, chunk: int = 2048):
+    """librosa.stft(center=True, sıfır dolgulu) ile aynı karelerin güç spektrumunu
+    parça parça üretir: (ilk_kare, |S|^2 [frekans x kare]). Tüm STFT'yi bellekte tutmaz."""
+    from scipy.signal import get_window
+    pad = n_fft // 2
+    yp = np.pad(np.asarray(y, dtype=np.float32), (pad, pad))
+    n_frames = 1 + len(y) // hop
+    win = get_window("hann", n_fft, fftbins=True).astype(np.float32)
+    off = np.arange(n_fft)
+    for f0 in range(0, n_frames, chunk):
+        f1 = min(n_frames, f0 + chunk)
+        idx = (np.arange(f0, f1) * hop)[:, None] + off[None, :]
+        F = np.fft.rfft(yp[idx] * win, axis=1)
+        yield f0, (F.real ** 2 + F.imag ** 2).T.astype(np.float32)
+
+
+def mel_chunked(y: np.ndarray, sr: int, n_fft: int, hop: int, n_mels: int, with_stats: bool = False):
+    """Mel güç spektrogramı (n_mels x kare); istenirse kare başı toplam güç ve spektral merkez."""
+    import librosa
+    mb = librosa.filters.mel(sr=sr, n_fft=n_fft, n_mels=n_mels).astype(np.float32)
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / sr).astype(np.float32)
+    n_frames = 1 + len(y) // hop
+    M = np.zeros((n_mels, n_frames), dtype=np.float32)
+    power = np.zeros(n_frames, dtype=np.float32) if with_stats else None
+    cent = np.zeros(n_frames, dtype=np.float32) if with_stats else None
+    for f0, S in stft_power_chunks(y, n_fft, hop):
+        f1 = f0 + S.shape[1]
+        M[:, f0:f1] = mb @ S
+        if with_stats:
+            power[f0:f1] = S.sum(axis=0)
+            mag = np.sqrt(S)
+            cent[f0:f1] = (freqs @ mag) / (mag.sum(axis=0) + 1e-9)
+    return M, power, cent
+
+
+def hpss_chunked(y: np.ndarray, chunk_s: float = 30.0, margin_s: float = 2.0):
+    """Parçalı HPSS (ortanca süzgeç ~0.7 s olduğundan 2 s kenar payı yeterli)."""
+    import librosa
+    n = len(y)
+    L, m = int(chunk_s * SR_A), int(margin_s * SR_A)
+    yh = np.zeros(n, dtype=np.float32)
+    yp = np.zeros(n, dtype=np.float32)
+    eH = eP = 0.0
+    for a in range(0, n, L):
+        b = min(n, a + L)
+        wa, wb = max(0, a - m), min(n, b + m)
+        # hop 1024 ve 17 karelik zaman çekirdeği (~0.8 s): varsayılan (512, 31) ile aynı
+        # zaman ölçeği, ortanca süzgeç maliyetinin ~1/3'ü
+        D = librosa.stft(y[wa:wb], n_fft=2048, hop_length=1024)
+        H, P = librosa.decompose.hpss(D, kernel_size=(17, 31), margin=2.0)
+        h = librosa.istft(H, hop_length=1024, length=wb - wa)
+        pp = librosa.istft(P, hop_length=1024, length=wb - wa)
+        yh[a:b] = h[a - wa:b - wa]
+        yp[a:b] = pp[a - wa:b - wa]
+        eH += float(np.sum(yh[a:b] ** 2))
+        eP += float(np.sum(yp[a:b] ** 2))
+    return yh, yp, eH, eP
+
+
+def integrated_loudness(y: np.ndarray, sr: int) -> float:
+    """ITU-R BS.1770 tümleşik ses yüksekliği (LUFS), parça parça.
+
+    K-ağırlıklı süzgeç katsayıları pyloudnorm'dan; 400 ms bloklar, %75 örtüşme,
+    -70 LUFS mutlak ve -10 LU göreli kapı.
+    """
+    import pyloudnorm
+    from scipy.signal import lfilter, lfilter_zi
+    meter = pyloudnorm.Meter(sr)
+    filters = list(getattr(meter, "_filters", {}).values())
+    if not filters or not all(hasattr(f, "b") and hasattr(f, "a") for f in filters):
+        # pyloudnorm'un iç yapısı değişmişse doğrudan (daha çok bellek kullanan) yola dön
+        try:
+            v = float(meter.integrated_loudness(y.T.astype(np.float64)))
+        except ValueError:
+            return -70.0
+        return v if np.isfinite(v) else -70.0
+    step = int(0.1 * sr)                       # 100 ms adım; 4 adım = 400 ms blok
+    n_steps = y.shape[1] // step
+    if n_steps < 4:
+        return -70.0
+    ms = np.zeros((y.shape[0], n_steps))
+    for ch in range(y.shape[0]):
+        zis = [lfilter_zi(f.b, f.a) * 0.0 for f in filters]
+        CH = 1 << 21
+        acc = np.zeros(0)
+        idx = 0
+        for a in range(0, n_steps * step, CH):
+            x = y[ch, a:min(n_steps * step, a + CH)].astype(np.float64)
+            for i, f in enumerate(filters):
+                x, zis[i] = lfilter(f.b, f.a, x, zi=zis[i])
+            x = np.concatenate([acc, x])
+            k = len(x) // step
+            ms[ch, idx:idx + k] = (x[:k * step] ** 2).reshape(k, step).mean(axis=1)
+            idx += k
+            acc = x[k * step:]
+    blocks = np.stack([ms[:, i:n_steps - 3 + i] for i in range(4)]).mean(axis=0)   # (ch, nb)
+    z = blocks.sum(axis=0)                   # stereo: G=1 her kanal için
+    lk = -0.691 + 10 * np.log10(z + 1e-12)
+    g1 = lk > -70.0
+    if not g1.any():
+        return -70.0
+    rel = -0.691 + 10 * np.log10(z[g1].mean()) - 10.0
+    g2 = g1 & (lk > rel)
+    return float(-0.691 + 10 * np.log10(z[g2].mean()))
+
+
+# --------------------------------------------------------------------------- ana analiz
+
+def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
+    import librosa
+
+    lufs = integrated_loudness(y, sr)
+
+    mono = y.mean(axis=0)
+    ya = librosa.resample(mono, orig_sr=sr, target_sr=SR_A, res_type="soxr_hq").astype(np.float32)
+    del mono
+    dur = len(ya) / SR_A
+
+    # 1) vuruş takibi (librosa.onset.onset_strength ile aynı: 128 mel, log güç, 1 karelik fark)
+    M, _, _ = mel_chunked(ya, SR_A, 2048, HOP, 128)
+    oenv = librosa.onset.onset_strength(S=librosa.power_to_db(M), sr=SR_A, hop_length=HOP, n_fft=2048)
+    del M
+    _, bt = librosa.beat.beat_track(onset_envelope=oenv, sr=SR_A, hop_length=HOP,
+                                    units="time", start_bpm=120.0)
+    bt = np.asarray(bt, dtype=float)
+
+    # 2) ince zarflar (tam bant ve bas bandı); STFT merkezli: kare k = k*hop anı
+    M, _, _ = mel_chunked(ya, SR_A, 512, HOP_FINE, 48)
+    lmel = librosa.power_to_db(M)
+    del M
+    flux = np.maximum(0, np.diff(lmel, axis=1, prepend=lmel[:, :1]))
+    del lmel
+    mel_f = librosa.mel_frequencies(n_mels=48, fmax=SR_A / 2)
+    env_full = flux.mean(axis=0)
+    env_low = flux[mel_f < 200].mean(axis=0)
+    del flux
+    hop_s = HOP_FINE / SR_A
+
+    # HPSS: armonik (ton için) ve vurmalı (bas davul için) bileşenler
+    yh, yp, eH, eP = hpss_chunked(ya)
+    M, _, _ = mel_chunked(yp, SR_A, 1024, HOP_KICK, 64)
+    lk = librosa.power_to_db(M)
+    del M, yp
+    mk = librosa.mel_frequencies(n_mels=64, fmax=SR_A / 2)
+    env_kick = np.maximum(0, np.diff(lk, axis=1, prepend=lk[:, :1]))[mk < 120].mean(axis=0)
+    del lk
+
+    beats, kind, resid = fit_grid(bt, dur)
+    lo, hi = bpm_range
+    beats = fold_bpm(beats, lo, hi, env_kick, HOP_KICK / SR_A)
+    beats = refine_phase(beats, env_full, env_low, hop_s)
+    beats, shifted, kick_ratio = offbeat_fix(beats, env_kick, HOP_KICK / SR_A)
+    if shifted:
+        beats = refine_phase(beats, env_full, env_low, hop_s)
+    env_comb = env_full / (env_full.max() + 1e-9) + env_low / (env_low.max() + 1e-9)
+    beats = refine_grid(beats, env_comb, hop_s, kind)
+    beats = beats + ONSET_BIAS
+    if kind == "sabit" and len(beats) > 2:
+        # katlama sonrası yeniden doğrusal ızgara (sayısal düzgünlük)
+        k = np.arange(len(beats))
+        b, a = np.polyfit(k, beats, 1)
+        beats = a + b * k
+    beats = beats[(beats >= 0) & (beats < dur)]
+    if len(beats) < 8:
+        raise RuntimeError("yeterli vuruş bulunamadı (ritimsiz ya da çok kısa parça)")
+    period = float(np.median(np.diff(beats)))
+    bpm = 60.0 / period
+
+    # 3) öznitelikler
+    chroma = librosa.feature.chroma_cqt(y=yh, sr=SR_A, hop_length=HOP_FEAT, norm=None)
+    del yh
+    Sm, pw, cent = mel_chunked(ya, SR_A, 2048, HOP_FEAT, 64, with_stats=True)
+    n_fr = min(chroma.shape[1], Sm.shape[1])
+    chroma, Sm, pw, cent = chroma[:, :n_fr], Sm[:, :n_fr], pw[:n_fr], cent[:n_fr]
+    ft = librosa.frames_to_time(np.arange(n_fr), sr=SR_A, hop_length=HOP_FEAT)
+    rms = np.sqrt(pw)[None, :]          # göreli ölçek yeterli (yalnız dB farkları kullanılıyor)
+    cent = cent[None, :]
+    mf = librosa.mel_frequencies(n_mels=64, fmax=SR_A / 2)
+    low = Sm[mf < 150].sum(axis=0, keepdims=True)
+    high = Sm[mf > 5000].sum(axis=0, keepdims=True)
+    bands = np.log1p(np.vstack([Sm[(mf >= f0) & (mf < f1)].sum(axis=0)
+                                for f0, f1 in ((0, 150), (150, 400), (400, 1000), (1000, 2500),
+                                               (2500, 5000), (5000, 12000))]))
+
+    chroma_b = beat_sync(chroma, ft, beats)
+    rms_db = 20 * np.log10(beat_sync(rms, ft, beats)[:, 0] + 1e-6)
+    low_db = 10 * np.log10(beat_sync(low, ft, beats)[:, 0] + 1e-9)
+    hf_db = 10 * np.log10(beat_sync(high, ft, beats)[:, 0] + 1e-9)
+    bands_b = beat_sync(bands, ft, beats)
+    hf_on = np.zeros(len(beats))
+    hf_on[1:] = np.maximum(0, np.diff(hf_db))
+
+    thr = np.percentile(rms_db, 95) - 24.0   # etkin (müzik çalan) vuruşlar
+    active = rms_db > thr
+    act_idx = np.flatnonzero(active)
+    start_beat = int(act_idx[0]) if len(act_idx) else 0
+    end_beat = int(act_idx[-1]) if len(act_idx) else len(beats) - 1
+
+    db = downbeat_phase(chroma_b, low_db, rms_db, active)
+    cn = chroma_b / (chroma_b.sum(axis=1, keepdims=True) + 1e-9)
+    nov = novelty_curve(np.hstack([bands_b, cn * 3]))
+    ph = phrase_phase(nov, hf_on, db)
+
+    # ton: etkin bölgenin enerji ağırlıklı kroma ortalaması
+    w = (ft >= beats[start_beat]) & (ft <= beats[end_beat] + period)
+    cm = chroma[:, w].sum(axis=1) if w.any() else chroma.sum(axis=1)
+    pc, mode, conf, _ = camelot.estimate_key(cm / (cm.sum() + 1e-9))
+
+    # enerji öznitelikleri
+    on = librosa.onset.onset_detect(onset_envelope=oenv, sr=SR_A, hop_length=HOP, units="time")
+    t0, t1 = beats[start_beat], beats[end_beat] + period
+    onset_rate = float(np.sum((on >= t0) & (on <= t1)) / max(1.0, t1 - t0))
+    rr = rms[0]
+    cw = (ft >= t0) & (ft <= t1)
+    centroid = float(np.sum(cent[0][cw] * rr[cw]) / (np.sum(rr[cw]) + 1e-9)) if cw.any() else 0.0
+    loud_frac = float(np.mean(rms_db[start_beat:end_beat + 1] > np.percentile(rms_db, 95) - 6))
+
+    return {
+        "duration": float(y.shape[1] / sr),
+        "lufs": lufs,
+        "bpm": float(bpm),
+        "grid": kind,
+        "grid_resid_ms": float(resid * 1000) if np.isfinite(resid) else None,
+        "offbeat_fixed": bool(shifted),
+        "kick_ratio": round(kick_ratio, 3) if np.isfinite(kick_ratio) else None,
+        "beats": [round(float(x), 5) for x in beats],
+        "downbeat": db,
+        "phrase": ph,
+        "start_beat": start_beat,
+        "end_beat": end_beat,
+        "key_pc": int(pc),
+        "key_mode": mode,
+        "key": camelot.key_name(pc, mode),
+        "camelot": camelot.camelot_code(pc, mode),
+        "key_conf": round(float(conf), 3),
+        "beat_rms_db": [round(float(x), 2) for x in rms_db],
+        "beat_chroma": [[round(float(v), 4) for v in row] for row in cn],
+        "feat": {
+            "onset_rate": onset_rate,
+            "centroid": centroid,
+            "perc_ratio": eP / (eH + eP + 1e-12),
+            "loud_frac": loud_frac,
+        },
+    }
+
+
+def file_id(path: Path) -> str:
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _analyze_job(args):
+    path, sr, bpm_range = args
+    try:
+        y = audio_io.load(Path(path), sr)
+        res = analyze_signal(y, sr, bpm_range)
+        res.update(audio_io.tags(Path(path)))
+        res["key_source"] = "analiz"
+        parsed = camelot.parse_key_tag(res.get("key_tag", ""))
+        if parsed:   # Mixed In Key / Rekordbox / Traktor vb. etiketi varsa onu kullan
+            pc, mode = parsed
+            res.update(key_pc=pc, key_mode=mode, key=camelot.key_name(pc, mode),
+                       camelot=camelot.camelot_code(pc, mode), key_conf=1.0, key_source="etiket")
+        res["path"] = str(path)
+        return path, res, None
+    except Exception as e:  # noqa: BLE001 - kullanıcıya dosya adıyla raporlanır
+        return path, None, f"{type(e).__name__}: {e}"
+
+
+def analyze_many(paths, cache_file: Path | None, sr: int = 44100, bpm_range=(80.0, 160.0),
+                 workers: int | None = None, log=print):
+    """Dosyaları (gerekirse paralel) analiz eder; sonuçları önbellekte tutar."""
+    cache = {}
+    if cache_file and Path(cache_file).exists():
+        try:
+            data = json.loads(Path(cache_file).read_text(encoding="utf-8"))
+            if data.get("version") == ANALYSIS_VERSION:
+                cache = data.get("tracks", {})
+        except (json.JSONDecodeError, OSError):
+            cache = {}
+    tag = f"{sr}|{bpm_range[0]}|{bpm_range[1]}"
+    ids = {}
+    todo = []
+    for p in paths:
+        fid = file_id(p) + "|" + tag
+        ids[str(p)] = fid
+        if fid not in cache:
+            todo.append(str(p))
+    results, errors = {}, {}
+    if todo:
+        workers = workers or max(1, min(len(todo), (os.cpu_count() or 2)))
+        log(f"Analiz: {len(todo)} dosya ({workers} işlemci)…")
+        jobs = [(p, sr, tuple(bpm_range)) for p in todo]
+        if workers == 1:
+            it = map(_analyze_job, jobs)
+        else:
+            ex = ProcessPoolExecutor(max_workers=workers)
+            it = ex.map(_analyze_job, jobs)
+        for path, res, err in it:
+            if err:
+                errors[path] = err
+                log(f"  ! {Path(path).name}: {err}")
+            else:
+                cache[ids[path]] = res
+                log(f"  ✓ {Path(path).name}: {res['bpm']:.2f} BPM, {res['key']} ({res['camelot']}), "
+                    f"{res['lufs']:.1f} LUFS, ızgara={res['grid']}")
+        if workers != 1:
+            ex.shutdown()
+    for p in paths:
+        fid = ids[str(p)]
+        if fid in cache:
+            r = dict(cache[fid])
+            r["path"] = str(p)
+            results[str(p)] = r
+    if cache_file:
+        Path(cache_file).write_text(json.dumps({"version": ANALYSIS_VERSION, "tracks": cache},
+                                               ensure_ascii=False), encoding="utf-8")
+    return results, errors

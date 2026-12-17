@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "otodj"
+version = "0.1.0"
+description = "Verilen müzik dosyalarından vuruşu eşlenmiş, kesintisiz bir DJ miksi üreten komut satırı aracı"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "librosa>=0.10",
+    "soundfile>=0.12",
+    "pyloudnorm>=0.1.1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+otodj = "otodj.__main__:main"
+
+[tool.setuptools]
+packages = ["otodj"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -234,3 +234,22 @@ Araştırma tarihi: 17 Aralık 2026. Her kaynak için ne kadarının okunduğu v
 - **Bot kontrolü (aşılmadı):** Greasley & Prior (2013, EMR; Hull deposu Cloudflare, EMR sitesi Anubis), Hansen'ın EMR'daki yanıtı (core.ac.uk), Vande Veire & De Bie (2018, Springer). Red Bull warm-up rehberi 403 verdi.
 - **Japonca (J-STAGE):** Yalnızca mühendislik makaleleri bulundu (otomatik DJ sistemleri); pratiğe dair çalışma yok.
 - **Çince:** Akademik veritabanı taranmadı.
+
+---
+
+## G. Otomatik DJ programı (`otodj/`)
+
+Kullanıcı isteği: "Müzik dosyalarını ben vereceğim, program DJ'lik yapacak." Program `otodj/` klasöründe; ayrıntılar `otodj/README.md`'de.
+
+Araştırmadan tasarıma geçen kararlar:
+- Geçiş uzunluğu 64 vuruş (Kim vd. 2020: 32'nin katları). Bas takası ortadaki cümle başında (Digital DJ Tips: iki cümle sonra takas).
+- Tempo: Ishizaki eşit rahatsızlıklı buluşma temposu, parça başına en çok ±%8. Kim vd.: %86,1'inde değişim <%5, %94,5'inde <%10.
+- Key lock açık (Kim vd.: yalnız %2,5 transpoze). Ton güveni düşükse armoni maliyeti nötr (Gebhardt: Traktor %30).
+- Enerji eğrisi: ısınma yayı; tepe setin %72'sinde.
+
+Sentetik test sonuçları:
+- Ölçü başı ve cümle başı 16/16.
+- Hiza: Rubber Band ±2,8 ms, WSOLA 5,8 ms.
+- Ton tam isabet 6/16 ile 14/24 arasında.
+
+Gerçek şarkılarla henüz denenmedi.
