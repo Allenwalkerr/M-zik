@@ -99,11 +99,16 @@ dosyasındaki okumalardan gelir.
 - **Vuruş ızgarası.** librosa ile kaba vuruş takibi yapılır. Sabit tempo için periyot ve faz,
   1,45 ms çözünürlüklü başlangıç zarfının **katlanmasıyla** (comb/folding) bulunur: zarf aday
   periyotla katlanınca tüm parçadaki darbeler aynı fazda toplanır, en keskin tepeyi veren periyot
-  seçilir. Parça 32 vuruşluk bölümlere ayrılır; bölümlerin %85'inin yerel fazı ±15 ms içindeyse
-  ızgara "sabit" sayılır. Ardından her vuruş inceltilir. Izgaraya oturmayan parçalar "değişken"
-  ızgarayla işlenir. Katlamanın nedeni şu: izleyicinin tempo önceliği kaba bir değere (ör. 129,2)
-  kilitlenip parça boyunca kayabiliyor ve doğrusal uydurma bunu yanlış dizinleyebiliyordu. Bu
-  kırılganlık, kayıplı kodlanmış dosyalarla yapılan testte ortaya çıktı.
+  seçilir. Parça 32 vuruşluk bölümlere ayrılır ve her bölümün yerel fazı, küresel fazın ±P/8
+  yakınındaki katlama tepesinden okunur. Böylece on altılık perküsyon vuruşun yerine geçemez. Vuruş
+  konumunda belirgin darbe olmayan bölümler (davulsuz aralar) atlanır. Bölüm fazlarına doğru
+  oturtulur: eğim periyodu, kesişim fazı düzeltir. Bu, güçlü bir girişin keskinlik ölçütünü
+  düzleştirip periyodu ~0,014 BPM kaydırdığı durumu giderir. Bölümlerin %85'inin fazı ±15 ms
+  içindeyse ızgara "sabit" sayılır, ardından her vuruş inceltilir. Izgaraya oturmayan parçalar
+  "değişken" ızgarayla işlenir. Katlamanın nedeni şu: izleyicinin tempo önceliği kaba bir değere
+  (ör. 129,2) kilitlenip parça boyunca kayabiliyor ve doğrusal uydurma bunu yanlış
+  dizinleyebiliyordu. Bu kırılganlık kayıplı kodlanmış dosyalarla, kayma ve on altılık sorunu ise
+  gerçek müzik denemesinde ortaya çıktı.
 - **Arka vuruş denetimi.** Vuruş izleyiciler bazen hi-hat ve basın çaldığı arka vuruşa (offbeat)
   kilitlenir. Bunu yakalamak için HPSS ile ayrılmış vurmalı bileşenin 120 Hz altı (bas davul)
   zarfına bakılır: doğru fazda bu zarf, yarım vuruş ötesindekinden belirgin biçimde güçlüdür.
@@ -162,8 +167,10 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
 
 ## Test sonuçları
 
-`pytest` ile 35 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
-yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor.
+`pytest` ile 37 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
+yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor. Gerçek müzikle
+yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks) ayrıca
+`arastirma/gercek-muzik-denemesi.md` dosyasında anlatılıyor.
 
 | Ölçüm | Sonuç |
 |---|---|
@@ -181,7 +188,14 @@ yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiy
 
 ## Sınırlamalar
 
-- Gerçek şarkılarla **henüz dinleme testi yapılmadı**; yukarıdaki doğruluklar sentetik parçalardan.
+- Yukarıdaki doğruluklar sentetik parçalardan. Gerçek müzik denemesi 12 Creative Commons
+  parçasıyla yapıldı; orada vuruşları elle işaretlenmiş bir "doğru cevap" yok. Kesin değerlendirme
+  dinleyerek yapılmalı (bkz. `arastirma/gercek-muzik-denemesi.md`).
+- **Ritmi belirsiz parçalar** (ör. dört-dörtlük olmayan, tempogramı 110/140/185 arasında gidip
+  gelen bir parça) yine de "sabit" ızgarayla karışıma sokulabiliyor; denemede böyle bir geçişte
+  −101 ms hiza farkı ölçüldü. Ritim güvenine göre eko/kısa geçişe düşme henüz yok.
+- Bas davulu vuruşla arka vuruş arasında belirgin üstünlük kurmayan parçalarda (denemede 2/12)
+  yarım vuruş hatası dışlanamıyor.
 - **Ton tahmini** hataya açıktır. Bu yalnız bu programın sorunu değildir: Gebhardt (2016), Traktor'ün
   tonunun uzmanla 20 parçanın yalnız 6'sında (%30) uyuştuğunu bulmuştur. Mümkünse ton etiketi kullanın.
 - **Ölçü ve cümle başı** sezgiseldir. Alışılmadık yapılı parçalarda cümleler bir ölçü kayabilir;

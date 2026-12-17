@@ -53,3 +53,51 @@ def test_yari_cift_tempo_katlama():
     y, tr = synth.make_track(70.0, 0, "minor", sections=(("main", 64),), seed=9)
     r = analysis.analyze_signal(y, 44100, bpm_range=(80, 160))
     assert r["bpm"] == pytest.approx(140.0, abs=0.05)
+
+
+def _darbe_zarfi(dur, P, t0, hop, guc):
+    """Vuruş anlarında darbe; guc(k) vuruş k'nin genliği. Gerçek parçalardan iki zor durum:
+    güçlü bir giriş (katlama keskinliği platoya döner) ve bazı bölümlerde vuruştan güçlü
+    bir on altılık (+P/4)."""
+    n = int(dur / hop)
+    env = np.zeros(n)
+    k = 0
+    while t0 + k * P < dur - P:
+        i = int(round((t0 + k * P) / hop))
+        env[i] += guc(k)
+        if 64 <= k < 768 and (k // 32) % 4 == 2:           # her 4 bölümden birinde +P/4 baskın
+            env[int(round((t0 + (k + 0.25) * P) / hop))] += 2.0 * guc(k)
+        k += 1
+    return env
+
+
+def test_katlamali_izgara_kayma_ve_onaltilik():
+    hop = analysis.HOP_FINE / analysis.SR_A
+    P, t0, dur = 60 / 126.0, 0.0355, 396.0
+    env = _darbe_zarfi(dur, P, t0, hop, lambda k: 5.0 if k < 64 else 1.0)
+    rng = np.random.default_rng(1)
+    env += 0.05 * rng.random(len(env))
+    # izleyici kaba tempoya (126,05) kilitlenmiş gibi bir ipucu
+    hint = t0 + 0.004 + np.arange(int(dur / P) - 2) * (60 / 126.05)
+    out = analysis.comb_grid(env, hop, hint, dur)
+    assert out is not None, "sabit tempolu parça 'değişken' sayıldı"
+    beats, rms = out
+    per = float(np.median(np.diff(beats)))
+    assert abs(60 / per - 126.0) < 0.005
+    k = np.round((beats - t0) / P)
+    assert np.max(np.abs(beats - (t0 + k * P))) < 0.003     # parça boyunca faz hatası < 3 ms
+
+
+def test_katlamali_izgara_degisken_tempoyu_reddeder():
+    hop = analysis.HOP_FINE / analysis.SR_A
+    dur = 300.0
+    # tempo 120'den 126'ya doğrusal kayıyor (canlı çalım gibi)
+    t, times = 0.5, []
+    while t < dur - 1:
+        times.append(t)
+        bpm = 120 + 6 * t / dur
+        t += 60 / bpm
+    env = np.zeros(int(dur / hop))
+    for x in times:
+        env[int(round(x / hop))] = 1.0
+    assert analysis.comb_grid(env, hop, np.array(times), dur) is None

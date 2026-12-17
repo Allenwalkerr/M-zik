@@ -11,7 +11,7 @@ import numpy as np
 
 from . import audio_io, camelot
 
-ANALYSIS_VERSION = 6
+ANALYSIS_VERSION = 7
 SR_A = 22050          # analiz örnekleme hızı
 HOP = 256             # vuruş takibi için (11.6 ms)
 HOP_FINE = 32         # faz inceltme için (1.45 ms)
@@ -408,29 +408,56 @@ def comb_grid(env: np.ndarray, hop_s: float, beats_hint: np.ndarray, dur: float,
     frac = 0.5 * (y0 - y2) / den if abs(den) > 1e-12 else 0.0
     phase = ((b0 + 0.5 + frac) / nb) * per
 
-    # sabitlik denetimi: 32 vuruşluk bölümlerin yerel fazı küresel fazdan ne kadar sapıyor?
-    seg_len = 32 * per
-    devs, weights = [], []
-    n_seg = int(dur // seg_len)
-    fpb = per / hop_s
-    for i in range(n_seg):
-        a = int(round(i * seg_len / hop_s))
-        b = int(round((i + 1) * seg_len / hop_s))
-        seg = e[a:b]
-        if len(seg) < fpb * 8 or seg.sum() <= 0:
-            continue
-        sp = _fold(seg, hop_s, per, nb, t0=a * hop_s)
-        peak = sp.max() / (sp.mean() + 1e-12)
-        if peak < 1.5:      # bu bölümde belirgin vuruş yok (ara/ambiyans)
-            continue
-        cand = (int(round(phase / per * nb - 0.5)) + w) % nb
-        bb = int(cand[np.argmax(sp[cand])])
-        d = ((bb + 0.5) / nb * per - phase + per / 2) % per - per / 2
-        devs.append(d)
-        weights.append(sp.max())
-    if len(devs) < 2:
+    def seg_devs(per, phase):
+        """32 vuruşluk bölümlerin yerel fazının küresel fazdan sapması (s) ve bölüm ortası zamanı.
+        Yalnız küresel fazın ±P/8 yakınına bakılır: ±P/4 penceresinde güçlü bir on altılık
+        (ör. +P/4'teki perküsyon) vuruşun kendisinden baskın çıkıp sahte sapma üretebiliyordu.
+        Vuruş konumunda belirgin darbe olmayan bölümler (davulsuz ara) atlanır ve sayılır."""
+        nb = max(16, int(round(per / hop_s)))
+        w = np.arange(-nb // 8, nb // 8 + 1)
+        seg_len = 32 * per
+        ts, devs = [], []
+        weak = 0
+        for i in range(int(dur // seg_len)):
+            a = int(round(i * seg_len / hop_s))
+            b = int(round((i + 1) * seg_len / hop_s))
+            seg = e[a:b]
+            if len(seg) < per / hop_s * 8 or seg.sum() <= 0:
+                continue
+            sp = _fold(seg, hop_s, per, nb, t0=a * hop_s)
+            if sp.max() / (sp.mean() + 1e-12) < 1.5:   # bu bölümde belirgin vuruş yok (ara/ambiyans)
+                continue
+            cand = (int(round(phase / per * nb - 0.5)) + w) % nb
+            bb = int(cand[np.argmax(sp[cand])])
+            if sp[bb] < 0.5 * sp.max():
+                weak += 1
+                continue
+            ts.append((i + 0.5) * seg_len)
+            devs.append(((bb + 0.5) / nb * per - phase + per / 2) % per - per / 2)
+        return np.asarray(ts), np.asarray(devs), weak
+
+    # Periyot/faz düzeltmesi: katlamanın keskinliği güçlü bir girişte düz bir platoya dönüşebilir;
+    # o zaman bölüm fazları zamanla doğrusal kayar. dev(t) = c + (P - per)/per * t olduğundan
+    # doğruya oturtulan eğim periyodu, kesişim fazı düzeltir (aykırı bölümler dışarıda).
+    for _ in range(2):
+        ts, devs, _ = seg_devs(per, phase)
+        if len(devs) < 4:
+            break
+        keep = np.ones(len(devs), dtype=bool)
+        for _ in range(3):
+            slope, icpt = np.polyfit(ts[keep], devs[keep], 1)
+            res = devs - (icpt + slope * ts)
+            keep = np.abs(res) < max(0.008, 3 * float(np.median(np.abs(res[keep]))))
+            if keep.sum() < 4:
+                break
+        if keep.sum() < max(4, 0.6 * len(devs)):
+            break
+        per, phase = per * (1 + slope), (phase + icpt) % per
+
+    # sabitlik denetimi: bölümlerin yerel fazı küresel fazdan ±15 ms içinde mi?
+    _, devs, weak = seg_devs(per, phase)
+    if len(devs) < 2 or weak > len(devs):
         return None
-    devs = np.asarray(devs)
     ok = np.abs(devs) <= 0.015
     rms = float(np.sqrt(np.mean(devs[ok] ** 2))) if ok.any() else float("inf")
     if ok.mean() < 0.85:
