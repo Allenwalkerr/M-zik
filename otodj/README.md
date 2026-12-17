@@ -52,7 +52,7 @@ otodj --help
 Kurmadan da çalıştırabilirsiniz: `pip install -r requirements.txt`, ardından `otodj/` klasöründe
 `python -m otodj ...`.
 
-Hazır paketle (`otodj-0.2.1-py3-none-any.whl`) adım adım kurulum (Windows, macOS, Linux), sık
+Hazır paketle (`otodj-0.3.0-py3-none-any.whl`) adım adım kurulum (Windows, macOS, Linux), sık
 kullanılan seçenekler ve sorun giderme: `KURULUM.md`. Paketi kaynaktan üretmek için: `otodj/`
 klasöründe `pip wheel --no-deps -w dist .`
 
@@ -67,6 +67,11 @@ otodj miksle  <klasör|dosyalar|liste.m3u>  [-o çıktı] [seçenekler]
 |---|---|---|
 | `--sira otomatik\|verilen` | otomatik | Uyuma göre sırala, ya da dosya/çalma listesi sırasını koru |
 | `--gecis 16…128` | 64 | Geçiş uzunluğu, vuruş cinsinden (64 vuruş = 16 ölçü ≈ 30 s @128 BPM) |
+| `--gecis-turu otomatik\|drop\|eko` | otomatik | Geçiş türü: `otomatik` uzun karışım yapar, olmuyorsa eko; `drop` gelen parçayı drop'undan sokar; `eko` her geçişi kesip eko kuyruğuyla yapar (aşağıya bakın) |
+| `--kuyruk otomatik\|eko\|reverb\|eko+reverb` | otomatik | Kesilen parçanın kuyruğu. `otomatik`: drop geçişinde reverb, eko geçişinde eko |
+| `--eko-gecikme 1\|3/4\|1/2` | 1 | Eko gecikmesi, vuruş cinsinden (3/4 = noktalı sekizlik, 1/2 = sekizlik nota) |
+| `--kesme yok\|1/2\|1/4` | yok | Kesilmeden önceki son ölçüde ritmik kapı ("trans") efekti, vuruşun 1/2'si ya da 1/4'ü periyotla |
+| `--ara 1\|2\|4` | 1 | Drop geçişinde önceki parça kesildikten sonra drop'a kadar kalan boşluk, vuruş |
 | `--maks-tempo` | 0.08 | Bir parçanın temposu en çok %8 değişir |
 | `--maks-sure DK` | yok | Her parça en fazla kaç dakika çalsın (daha hızlı bir set için) |
 | `--enerji isinma\|yukselen\|sabit` | isinma | Setin enerji eğrisi |
@@ -162,7 +167,19 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
   bir sonraki buluşma temposuna doğru yavaşça kayar; her parçanın değişimi en çok ±%8'dir.
   Kim vd. (2020): parçaların %86,1'i %5'ten, %94,5'i %10'dan az tempo değişimiyle çalınmış.
 - Tempolar bu sınırlar içinde buluşamıyorsa geçiş **eko çıkışı** olur. A bir cümle başında kesilir,
-  son vuruşu bassız ve geri beslemeli bir ekoyla söner, B tam seviyede girer.
+  son vuruşu bassız ve geri beslemeli bir ekoyla söner, B tam seviyede girer. `--gecis-turu eko`
+  ile her geçiş böyle yapılır.
+- **Drop'a geçiş** (`--gecis-turu drop`). B, intro'sundan değil **drop'undan** girer. Drop,
+  alçak bantta (<200 Hz) basın büyük bir sıçramayla geri geldiği ölçü başıdır: önceki 2 ölçünün
+  alçak bant ortalaması parçanın 75. yüzdeliğinden en az 6 dB düşük, sonraki 2 ölçününki en çok
+  3 dB düşük olmalı, sıçrama ≥ 6 dB ve sonraki 2 ölçünün toplam seviyesi de yüksek olmalı. Aday,
+  kendisi ile 4 vuruş sonrası arasından 1 ölçülük sıçraması büyük olana kaydırılır. Drop'tan sonra
+  B'nin en az 64 vuruşu kalmalı ve drop parçanın ilk yarısında olmalı. A, kendi ikinci yarısındaki
+  son drop'unda (bir sonraki yükselişin yerine) ya da son cümle başında kesilir; ardından
+  `--ara` kadar (varsayılan 1 vuruş) boşluk bırakılır ve B'nin drop'u bir ölçü başına oturur.
+  Uygun drop bulunamazsa olağan geçiş yapılır ve bu `tracklist.txt`'ye yazılır. Birkaç
+  DJ performans kaydında yapılan ölçümlerde drop ölçü başına ±13 ms içinde düşüyor, araya 1
+  vuruş ile 1 ölçü arası boşluk bırakılıyordu.
 - Parçalar kısaysa geçiş 64 → 48 → 32 → 16 vuruşa kısaltılır.
 
 ### 4. Sese döküm (`render.py`, `stretch.py`)
@@ -177,6 +194,20 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
   yüksekleri ilk çeyrekte, ortaları ilk yarıda açılır. Geçişin tam ortasındaki cümle başında
   (64 vuruşluk geçişte 8. ölçünün sonu) baslar takas edilir, sonra A'nın ortaları ve yüksekleri
   kısılır. Bu, Digital DJ Tips'in anlattığı "iki cümle sonra bas takası" yöntemidir.
+- **Kesme efektleri** (eko ve drop geçişleri). Hepsinin süresi vuruşa kilitlidir; aynı
+  kayıtlarda ölçülen efekt süreleri vuruşun tam kesirleriydi (fark < %0,7). Bu, rekordbox
+  Beat FX'in BPM'e göre çalışmasıyla tutarlı ([Pioneer DJ DDJ-FLX4 kılavuzu](https://docs.pioneerdj.com/Manuals/DDJ_FLX4_DRI1804A_manual/?Page=69)).
+  - *Eko:* gecikme 1, 3/4 ya da 1/2 vuruş. Her yansıma 0,5^d kadar söner (d vuruş cinsinden
+    gecikme), yani söndürme vuruş başına hep −6 dB'dir. Toplam kuyruk enerjisi gecikmeden
+    bağımsız olarak 1 vuruşluk ekoyla eşitlenir; kuyruk 8 vuruş sürer.
+  - *Reverb:* parçanın son 2 vuruşu, 300 Hz yüksek geçirenden sonra artan bir gönderme rampasıyla
+    sentetik bir oda yanıtına evriştirilir. Yanıt: stereo, ilintisiz gürültü, RT60 = 2 s, 12 ms
+    ön gecikme, 7 kHz alçak geçiren; seviye −6 dB. Kuyruk bassızdır, drop'un basını bulandırmaz.
+  - *Kesme (kapı / "trans"):* kesimden önceki son ölçüde ses her 1/2 ya da 1/4 vuruşta bir açılıp
+    kapanır; her dilimin ilk yarısı açık, kenarlar 3 ms yükselen kosinüsle yumuşatılır.
+  - Drop geçişinde kuyruklar drop'tan sonraki 1 vuruşta sıfıra iner; B'nin drop'u boşluktan
+    temiz çıkar. Etkin efektler `tracklist.txt`'de her geçişin altına yazılır (ör. "eko 3/4 vuruş
+    + reverb, son ölçüde 1/2 kesme").
 - Parçalar hedef LUFS'a eşitlenir. Toplam sinyal, ileri bakışlı bir **gerçek tepe (true-peak)**
   sınırlayıcıdan geçer. Örnekler arası tepeler de ölçülür; ölçer iki aşamalıdır (ITU-R BS.1770-4
   en az 4x aşırı örnekleme ister). Her yer hızlı bir 4x taramayla ölçülür; tavana 1 dB yaklaşan
@@ -200,7 +231,7 @@ Her parça çifti için bir maliyet hesaplanır, en iyi sıra ışın aramasıyl
 
 ## Test sonuçları
 
-`pytest` ile 58 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
+`pytest` ile 71 test geçiyor. Testler, doğru cevabı bilinen sentetik house benzeri parçalarla
 yapılıyor; parçaları `otodj/synth.py` ve `tools/make_test_tracks.py` üretiyor. Gerçek müzikle
 yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks) ayrıca
 `arastirma/gercek-muzik-denemesi.md` dosyasında anlatılıyor.
@@ -213,6 +244,12 @@ yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks)
 | Ton (tam isabet) | 16 parçada 6, başka bir 24'lük kümede 14 |
 | Geçişte ölçülen hiza farkı | Rubber Band en çok ±2,8 ms, WSOLA en çok 5,8 ms; test sınırı 10 ms |
 | Uyumsuz tempo (126 → 100 BPM) | Eko çıkışına düşüyor, geçişte sessizlik yok |
+| Eko kuyruğu (1, 3/4, 1/2 vuruş) | Kopyalar tam gecikmede (±1 örnek); kopya oranı 0,5^d, yani vuruş başına −6,02 dB; toplam kuyruk enerjisi 1 vuruşluk ekodan en çok 0,05 dB farklı; d = 1'de eski ekoyla örnek örnek aynı |
+| Kesme (kapı) 1/2, 1/4 | Dilim başında açık, ikinci yarısında tam kapalı (kazanç 0); ortalama kazanç, yarım dilimden 3 ms'lik kenar kaybı düşülmüş değerden en çok 0,005 farklı |
+| Reverb dürtü yanıtı | Kanal başına birim enerji, L/R ilintisi < 0,05, Schroeder T30'dan RT60 2 s'nin %10'u içinde, ön gecikme 12 ± 1 ms; kuyrukta alçak bant ortadan > 20 dB düşük |
+| Drop bulma (sentetik) | Bilinen drop vuruşu birebir bulunuyor (testteki 2 parça ve ayrı bir 3 parçalık deneme); arası olmayan parçada drop yok |
+| Drop geçişi (gerçek miks, 12 CC parçası, 57 dk, 6 drop geçişi) | Kapı periyodu 0,500–0,504 vuruş (6/6). Boşlukta bas drop'un 31–49 dB altında. beat_this'in drop'taki vuruşu, aynı parçanın gövdesindeki farkından en çok 11 ms ayrı; ölçü başı 5/6 geçişte beat_this'le aynı (birinde beat_this yarım ölçü kaydırıyor). Sınırlayıcı öncesi tepe +4,6 dBFS (aynı parçalarla olağan miks: +5,2) |
+| Eko 3/4 vuruş (gerçek miks, 5 parça, 4 geçiş) | Son vuruşla eşleşik süzgeçte 1–6 vuruş arasındaki en güçlü tepe 4/4 geçişte 1,500 vuruşta (3/4'lük ekonun 2. kopyası), 2,250'de de tepe var; sapma ≤ 1 ms |
 | Sınırlayıcı | Gerçek tepe ≤ −1 dBTP, iç hedef −1,1 (ölçer payı). 61 dk'lık gerçek miks: otodj −1,10, ffmpeg −1,06, ideal bant sınırlı aradeğer en çok −1,096 dBTP. Eski kipte örnek tepe −1 dBFS iken gerçek tepe −0,03 dBTP'ydi |
 | Kayıplı girdi | MP3 128/320, AAC 256, Opus 64/96/160 kodlanmış 6 parçada BPM, faz (≤0,4 ms fark), ölçü/cümle başı ve ton WAV ile aynı |
 | Kayıplı çıktı | Denetimden sonra çözülmüş gerçek tepe (61 dk'lık miks): MP3 320 −1,12 (ffmpeg −1,14), Opus 160 −1,02 (ffmpeg −1,03) dBTP |
@@ -242,6 +279,10 @@ yapılan ilk deneme (12 CC lisanslı house/techno parçası, 61 dakikalık miks)
   vuruş kayar. Vuruş hizası her durumda korunur.
 - Davulu olmayan ya da çok serbest tempolu parçalar (ambient, canlı kayıt) analizde atlanabilir
   ya da zayıf hizalanabilir.
+- **Drop bulma** yalnız alçak banttaki enerji sıçramasına bakar. Basın kesilip döndüğü her yeri
+  (ör. ikinci yarıdaki bir ara) drop sayabilir; bassız ya da basını hiç kesmeyen parçalarda drop
+  bulamaz. 12 CC parçasının 10'unda drop bulundu, hepsi ölçü başında; bir kısmı cümle başından
+  4 vuruş sonra (müzikte de böyle olabilir, ama dinleyerek doğrulanmadı).
 - Vokallerin çakışması denetlenmez; iki vokal üst üste binebilir.
 - Bellek, miksin her saati için yaklaşık 0,6 GB artar.
 - Opus çıktısını CDJ/rekordbox/Serato çalmaz (bkz. `arastirma/opus-ve-ses-bicimleri.md`).
@@ -258,9 +299,9 @@ otodj/
   otodj/analysis.py   vuruş ızgarası, ölçü/cümle başı, ton, enerji, LUFS
   otodj/camelot.py    ton profilleri, Camelot çarkı, ton etiketi çözümleme
   otodj/ordering.py   Ishizaki tempo maliyeti, enerji eğrisi, ışın araması
-  otodj/planner.py    giriş/çıkış noktaları, buluşma tempoları, zaman haritaları
+  otodj/planner.py    giriş/çıkış noktaları, drop bulma, buluşma tempoları, zaman haritaları
   otodj/stretch.py    Rubber Band / WSOLA / değişken hızlı yeniden örnekleme
-  otodj/render.py     izolatör, bas takası, eko çıkışı, gerçek tepe sınırlayıcı, hiza ölçümü
+  otodj/render.py     izolatör, bas takası, eko/drop geçişi, eko, reverb, kapı, sınırlayıcı, hiza ölçümü
   otodj/peaks.py      gerçek tepe (true-peak) ölçümü, dosyadan akışla ölçüm
   otodj/audio_io.py   okuma, FLAC/MP3/Opus yazma, kayıplı kopyanın tepe denetimi
   otodj/report.py     tracklist, CUE, plan.json

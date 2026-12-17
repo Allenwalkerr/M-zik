@@ -24,6 +24,30 @@ def _label(t: dict) -> str:
     return f"{t['artist']} - {t['title']}" if t.get("artist") else t["title"]
 
 
+def _beat_frac(x: float) -> str:
+    return {1.0: "1", 0.75: "3/4", 0.5: "1/2", 0.25: "1/4"}.get(round(x, 4), f"{x:g}")
+
+
+def fx_text(fx: dict) -> str:
+    """Kesip çıkış efektlerinin okunur özeti, ör. 'eko 3/4 vuruş + reverb, son ölçüde 1/2 kesme'."""
+    kuyruk = fx.get("kuyruk", "eko")
+    parts = []
+    if "eko" in kuyruk:
+        parts.append(f"eko {_beat_frac(fx.get('eko_gecikme', 1.0))} vuruş")
+    if "reverb" in kuyruk:
+        parts.append("reverb")
+    txt = " + ".join(parts) or "efektsiz"
+    if fx.get("kesme"):
+        txt += f", son ölçüde {_beat_frac(fx['kesme'])} kesme"
+    return txt
+
+
+def next_plan_src(plans, k: int) -> float:
+    """k. geçişte gelen parçanın kaynakta girdiği an (ilk kullanılan vuruş)."""
+    p = plans[k + 1]
+    return float(p.beats[p.i0])
+
+
 def track_starts(plans, trans):
     """Her parçanın setteki başlangıcı: gelen parçanın girmeye başladığı an
     (Kim vd. 2020'de insanların %52'si sınırı bu 'cue-in' noktasına koymuş)."""
@@ -57,10 +81,16 @@ def write_reports(out_dir: Path, mix_name: str, plans, trans, energies, duration
                            + (f" (kalan {tr.lag_ms:+.1f} ms)" if tr.lag_ms is not None else ""))
                 lines.append(f"{'':>15}↳ geçiş: karışım {tr.length} vuruş ({tr.length // 4} ölçü), "
                              f"{fmt_time(tr.t0)}–{fmt_time(tr.t1)}, bas takası {fmt_time(tr.t_swap)}, "
-                             f"rahatsızlık L={tr.discomfort:.3f}{lag}")
+                             f"rahatsızlık L={tr.discomfort:.3f}{lag}"
+                             + (f"; {tr.note}" if tr.note else ""))
+            elif tr.kind == "drop":
+                b = next_plan_src(plans, k)
+                lines.append(f"{'':>15}↳ geçiş: drop'a geçiş {fmt_time(tr.t0)}: önceki parça {tr.fx.get('ara', 1)} "
+                             f"vuruş önce kesildi ({fx_text(tr.fx)}; {tr.note}), gelen parça drop'undan girdi "
+                             f"(kaynakta {fmt_time(b)})")
             else:
-                lines.append(f"{'':>15}↳ geçiş: eko çıkışı {fmt_time(tr.t0)} "
-                             f"(tempolar ±{settings['max_adj'] * 100:.0f}% içinde buluşamıyor ya da yer yok)")
+                why = f"; {tr.note}" if tr.note else ""
+                lines.append(f"{'':>15}↳ geçiş: kesip çıkış {fmt_time(tr.t0)} ({fx_text(tr.fx)}{why})")
     tp = stats.get("true_peak_db")
     tp_txt = f", çıkış gerçek tepesi {tp:.2f} dBTP" if tp is not None else ""
     lines += ["", f"Sınırlayıcı öncesi tepe: {stats.get('pre_limiter_peak_db', 0):.1f} dBFS, "
@@ -102,7 +132,7 @@ def write_reports(out_dir: Path, mix_name: str, plans, trans, energies, duration
         "transitions": [{
             "kind": tr.kind, "a_out_beat": tr.a_out, "b_in_beat": tr.b_in, "length_beats": tr.length,
             "tempo": tr.tempo, "discomfort": tr.discomfort, "t0": tr.t0, "t_swap": tr.t_swap, "t1": tr.t1,
-            "lag_ms": tr.lag_ms, "lag_fix_ms": tr.lag_fix_ms,
+            "lag_ms": tr.lag_ms, "lag_fix_ms": tr.lag_fix_ms, "note": tr.note, "fx": tr.fx,
         } for tr in trans],
     }
     (out_dir / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")

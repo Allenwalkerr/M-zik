@@ -1,10 +1,10 @@
-# otodj 0.2.1 — kendi bilgisayarında kurulum ve deneme
+# otodj 0.3.0 — kendi bilgisayarında kurulum ve deneme
 
 otodj, bir klasördeki müzik dosyalarını analiz eder, uyumlu bir sıraya koyar ve vuruşları eşlenmiş,
 bas takaslı geçişlerle **tek, kesintisiz bir miks dosyası** üretir. Çevrimdışı çalışır; müziğin
 hiçbir yere gönderilmez.
 
-Pakette tek dosya var: `otodj-0.2.1-py3-none-any.whl`. Bu, Python'un kurulum paketidir (içinde
+Pakette tek dosya var: `otodj-0.3.0-py3-none-any.whl`. Bu, Python'un kurulum paketidir (içinde
 yalnızca otodj'nin kendi kodu var). Gereken kütüphaneleri (numpy, scipy, librosa, soundfile,
 pyloudnorm) pip kurulum sırasında kendisi indirir.
 
@@ -53,11 +53,11 @@ yazın:
 ```
 cd %USERPROFILE%\Downloads
 py -m venv otodj-env
-.\otodj-env\Scripts\pip install otodj-0.2.1-py3-none-any.whl
+.\otodj-env\Scripts\pip install otodj-0.3.0-py3-none-any.whl
 .\otodj-env\Scripts\otodj --version
 ```
 
-Son satır `0.2.1` yazmalı. PowerShell'de `cd %USERPROFILE%\Downloads` yerine
+Son satır `0.3.0` yazmalı. PowerShell'de `cd %USERPROFILE%\Downloads` yerine
 `cd $env:USERPROFILE\Downloads` yazın.
 
 **5. Deneyin.** Birkaç parçalık bir klasörle başlayın. Yollarda boşluk ya da Türkçe karakter
@@ -81,7 +81,7 @@ PowerShell betik çalıştırmayı reddederse bir kez şunu yazın:
 ```
 brew install python@3.13 ffmpeg rubberband
 python3.13 -m venv ~/otodj-env
-~/otodj-env/bin/pip install ~/Downloads/otodj-0.2.1-py3-none-any.whl
+~/otodj-env/bin/pip install ~/Downloads/otodj-0.3.0-py3-none-any.whl
 ~/otodj-env/bin/otodj miksle ~/Music/Deneme -o ~/Music/Deneme_miks
 ```
 
@@ -90,7 +90,7 @@ python3.13 -m venv ~/otodj-env
 ```
 sudo apt install python3-venv ffmpeg rubberband-cli
 python3 -m venv ~/otodj-env
-~/otodj-env/bin/pip install ~/Downloads/otodj-0.2.1-py3-none-any.whl
+~/otodj-env/bin/pip install ~/Downloads/otodj-0.3.0-py3-none-any.whl
 ~/otodj-env/bin/otodj miksle ~/Muzik/Deneme -o ~/Muzik/Deneme_miks
 ```
 
@@ -120,8 +120,19 @@ python3 -m venv ~/otodj-env
 | `--enerji yukselen` | Enerji eğrisi: `isinma` (varsayılan), `yukselen`, `sabit` |
 | `--esnetme wsola` | Esnetme yöntemi: `otomatik`, `rubberband`, `wsola`, `resample` |
 | `--isci 2` | Aynı anda kaç parça analiz edilsin (bellek azsa düşürün) |
+| `--gecis-turu drop` | Gelen parçayı drop'undan sokar: önceki parça kesilir, 1 vuruş boşluk, drop ölçü başında girer |
+| `--gecis-turu eko` | Her geçişi kesip eko kuyruğuyla yapar |
+| `--kuyruk eko+reverb` | Kesilen parçanın kuyruğu: `otomatik`, `eko`, `reverb`, `eko+reverb` |
+| `--eko-gecikme 3/4` | Eko gecikmesi: `1`, `3/4`, `1/2` vuruş |
+| `--kesme 1/2` | Kesilmeden önceki son ölçüde ritmik kapı ("trans"): `yok`, `1/2`, `1/4` |
+| `--ara 2` | Drop geçişinde boşluk, vuruş: `1`, `2`, `4` |
 
 Hepsi için `otodj miksle --help` yazın.
+
+Örnek: `otodj miksle Muzik -o Cikti --gecis-turu drop --kesme 1/2 --bicim flac,opus`
+
+0.3.0'da analiz biçimi değişti (alçak bant enerjisi eklendi); önceki sürümün `analiz.json`
+önbelleği kullanılmaz, parçalar bir kez yeniden analiz edilir.
 
 ## Neyi dinlemeli
 
@@ -132,6 +143,8 @@ bakın:
 - **Clap'ler (el çırpmaları) aynı anda mı?** Bir parçanınki ötekinin arasına düşüyorsa ölçü başı
   hatası vardır.
 - **Geçiş müzikal bir yerde mi başlıyor?** Cümle (8 ölçü) başında olmalı.
+- **Drop geçişlerinde** drop gerçekten bir yükselişin sonu mu, yoksa parçanın ortasındaki rastgele
+  bir bas dönüşü mü? Program drop'u yalnız bas enerjisinin sıçramasından buluyor.
 
 Bir sorun duyarsanız parça adını ve geçişin zamanını not edin.
 
@@ -147,9 +160,9 @@ Bir sorun duyarsanız parça adını ve geçişin zamanını not edin.
 | Çok yavaş ya da bellek yetmiyor | `--isci 1` ya da `--isci 2` deneyin |
 
 Program bu ortamda Linux'ta (Python 3.13) sıfırdan bir sanal ortama kurularak denendi. Windows'a
-özgü iki durum da benzetilerek sınandı:
-- Çıktının Türkçe Windows kod sayfasına (cp1254) yönlendirilmesi. Bu sürümde düzeltilen bir
-  çökme vardı.
+özgü iki durum da benzetilerek sınandı (0.2.1):
+- Çıktının Türkçe Windows kod sayfasına (cp1254) yönlendirilmesi. Burada bir
+  çökme vardı (0.2.1'de düzeltildi).
 - Paralel analizin Windows'taki "spawn" süreç başlatma yöntemi.
 
 Gerçek bir Windows ya da macOS makinesinde **denenmedi**. Bir hata alırsanız komutu ve hata

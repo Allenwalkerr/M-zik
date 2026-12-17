@@ -12,11 +12,20 @@ PHRASE = 32          # vuruş: 8 ölçü (Kim vd. 2020: geçiş uzunlukları 32'
 MIN_BODY = 16        # iki geçiş arasında en az bu kadar vuruş tek başına çalsın
 PREROLL = 0.05       # gelen parçayı giriş vuruşundan biraz önce başlat (s)
 
+# drop: bas bandının (<150 Hz) iki ölçülük ortalaması bir ölçü başında sıçrar ve parçanın olağan
+# düzeyine çıkar. Kırılmadan (break) sonra davul ve basın geri geldiği an budur.
+DROP_SICRAMA_DB = 6.0    # 2 ölçü sonrası - 2 ölçü öncesi, en az
+DROP_ONCE_DB = 6.0       # öncesi, olağan bas düzeyinin (etkin vuruşlarda 75. yüzdelik) en az bu kadar altında
+DROP_SONRA_DB = 3.0      # sonrası, olağan düzeyin en çok bu kadar altında (bas gerçekten tam geri gelmiş)
+DROP_MIN_KALAN = 64      # gelen parça drop'undan sonra en az bu kadar vuruş çalabilmeli
+
 
 @dataclass
 class Transition:
-    kind: str                 # 'karisim' (bas takaslı karışım) | 'eko' (eko ile çıkış)
-    a_out: int                # A'da geçişin başladığı vuruş (karışım) ya da kesim vuruşu (eko)
+    kind: str                 # 'karisim' (bas takaslı karışım) | 'eko' (kesip efekt kuyruğuyla çıkış)
+                              # | 'drop' (A, a_out'tan biraz önce kesilir; B drop vuruşundan girer)
+    a_out: int                # A'da geçişin başladığı vuruş (karışım), kesim vuruşu (eko) ya da
+                              # B'nin drop'unun denk geldiği vuruş (drop)
     b_in: int                 # B'nin A'nın a_out vuruşuna denk gelen vuruşu
     length: int               # ortak vuruş sayısı (eko için 0)
     tempo: float | None       # buluşma temposu (BPM)
@@ -26,6 +35,8 @@ class Transition:
     t1: float = 0.0           # bitiş (s)
     lag_ms: float | None = None   # esnetme sonrası ölçülen hiza farkı (düzeltmeden sonra kalan)
     lag_fix_ms: float = 0.0       # hiza düzeltmesi: B ve sonraki parçalar bu kadar kaydırıldı
+    note: str = ""                # neden bu tür seçildi (rapor için)
+    fx: dict = field(default_factory=dict)   # uygulanan efektler (render doldurur)
 
 
 @dataclass
@@ -79,12 +90,57 @@ def cue_in(t: dict) -> int:
     return cands[-1] if cands else ph
 
 
+def _jump(low: np.ndarray, i: int, w: int) -> float:
+    return float(low[i:i + w].mean() - low[i - w:i].mean())
+
+
+def find_drops(t: dict) -> list[int]:
+    """Drop vuruşları (ölçü başı dizinleri), zaman sırasıyla. Analizde vuruş başına bas enerjisi
+    (beat_low_db, analiz sürüm 9) yoksa boş liste."""
+    low = t.get("beat_low_db")
+    if not low:
+        return []
+    low = np.asarray(low, dtype=float)
+    rms = np.asarray(t["beat_rms_db"], dtype=float)
+    s, e = int(t["start_beat"]), min(int(t["end_beat"]), len(low) - 1)
+    if e - s < 32:
+        return []
+    ref = float(np.percentile(low[s:e + 1], 75))
+    rref = float(np.percentile(rms[s:e + 1], 75))
+    out = []
+    i = s + 8
+    i += (t["downbeat"] - i) % 4
+    while i + 8 <= e + 1:
+        pre, post = low[i - 8:i].mean(), low[i:i + 8].mean()
+        if (post - pre >= DROP_SICRAMA_DB and pre <= ref - DROP_ONCE_DB and post >= ref - DROP_SONRA_DB
+                and rms[i:i + 8].mean() >= rref - DROP_SONRA_DB):
+            # iki ölçülük pencere sıçramayı bir ölçü erken yakalayabilir: bir ölçülük pencereyle en dik olanı seç
+            j = i
+            if i + 8 <= e + 1 and _jump(low, i + 4, 4) > _jump(low, i, 4):
+                j = i + 4
+            out.append(j)
+            i = j + PHRASE          # aynı yükselişi ikinci kez sayma
+            continue
+        i += 4
+    return out
+
+
+GECIS_TURLERI = ("otomatik", "drop", "eko")
+
+
 def plan_mix(tracks: list[dict], overlap: int = 64, max_adj: float = 0.08,
-             max_play_s: float | None = None, log=print):
-    """Sıralanmış parçalar için geçişleri ve zaman eşlemelerini kurar."""
+             max_play_s: float | None = None, log=print, gecis_turu: str = "otomatik"):
+    """Sıralanmış parçalar için geçişleri ve zaman eşlemelerini kurar.
+
+    gecis_turu: 'otomatik' (uzun karışım; tempo/yer yoksa eko), 'eko' (her geçiş kesip efektle çıkış),
+    'drop' (gelen parçanın ilk drop'u, çıkan parçanın son drop'unun yerine gelir: çıkan parça drop'undan
+    hemen önce kesilir, gelen parça drop'undan girer; drop bulunamazsa 'otomatik' gibi)."""
+    if gecis_turu not in GECIS_TURLERI:
+        raise ValueError(f"geçiş türü {gecis_turu!r}; seçenekler: {', '.join(GECIS_TURLERI)}")
     n = len(tracks)
     beats = [np.asarray(t["beats"], dtype=float) for t in tracks]
     cins = [0] + [cue_in(t) for t in tracks[1:]]
+    drops = [find_drops(t) if gecis_turu == "drop" else [] for t in tracks]
     trans: list[Transition] = []
     prev_len = 0
     for k in range(n - 1):
@@ -99,7 +155,29 @@ def plan_mix(tracks: list[dict], overlap: int = 64, max_adj: float = 0.08,
         else:
             limit_play = limit
         chosen = None
-        if ok:
+        note = ""
+        if gecis_turu == "drop":
+            B_e, B_s = int(B["end_beat"]), int(B["start_beat"])
+            d_in = [d for d in drops[k + 1]
+                    if d >= cins[k + 1] and B_e - d >= DROP_MIN_KALAN and d <= B_s + (B_e - B_s) // 2]
+            if d_in:
+                end_ok = min(limit, A["end_beat"] + 1, limit_play)
+                # A'nın en az yarısı çalsın; A'nın son drop'u yoksa son cümle başında
+                half = cins[k] + (int(A["end_beat"]) - cins[k]) // 2
+                d_out = [d for d in drops[k] if max(body0, half) <= d <= end_ok]
+                if d_out:
+                    chosen, note = ("drop", d_out[-1], 0), "önceki parçanın drop'u yerine"
+                else:
+                    c = _phrase_starts(A, body0, end_ok) or _phrase_starts(A, body0, end_ok, 4)
+                    if c:
+                        chosen, note = ("drop", c[-1], 0), "önceki parçanın son cümle başında"
+                if chosen:
+                    cins[k + 1] = d_in[0]
+                    T = None
+            if chosen is None:
+                note = "gelen parçada uygun drop yok"
+                log(f"  · {A['title']} -> {B['title']}: gelen parçada uygun drop yok, olağan geçiş")
+        if chosen is None and ok and gecis_turu != "eko":
             nB = len(beats[k + 1])
             room_B = (min(nB - 1, tracks[k + 1]["end_beat"] + 8) - cins[k + 1])
             for L in sorted({l for l in (overlap, 64, 48, 32, 16) if l <= overlap}, reverse=True):
@@ -119,11 +197,18 @@ def plan_mix(tracks: list[dict], overlap: int = 64, max_adj: float = 0.08,
             end_ok = min(limit, A["end_beat"] + 1, limit_play)
             c = _phrase_starts(A, body0, end_ok) or _phrase_starts(A, body0, end_ok, 4) or [max(body0, end_ok)]
             chosen = ("eko", min(c[-1], nA - 1), 0)
-            if ok:
+            if gecis_turu == "eko":
+                why = "istenen tür"
+            elif ok:
+                why = "karışım için yer yok"
                 log(f"  · {A['title']} -> {B['title']}: karışım için yer yok, eko ile geçiliyor")
+            else:
+                why = f"tempolar ±{max_adj * 100:.0f}% içinde buluşamıyor"
+            note = f"{note}; {why}" if note else why
             T = None
         kind, a_out, L = chosen
-        trans.append(Transition(kind, a_out, cins[k + 1], L, T, L_dis if kind == "karisim" else 0.0))
+        trans.append(Transition(kind, a_out, cins[k + 1], L, T, L_dis if kind == "karisim" else 0.0,
+                                note=note))
         prev_len = L
 
     # --- çıkış zaman çizelgesi

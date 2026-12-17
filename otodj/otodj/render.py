@@ -1,10 +1,11 @@
 """Miksin sese dökülmesi: esnetme, 3 bantlı izolatör otomasyonu (bas takası),
-ses yüksekliği eşitleme, eko çıkışı, ileri bakışlı tepe sınırlayıcı."""
+ses yüksekliği eşitleme, kesip çıkışlar (eko, reverb, kesme efekti), drop'a geçiş,
+ileri bakışlı tepe sınırlayıcı."""
 from __future__ import annotations
 
 import numpy as np
 from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, oaconvolve, sosfilt, sosfiltfilt
 
 from . import analysis, audio_io, stretch
 from .peaks import _TP_PAD, HASSAS_PAY_DB, OLCER_PAYI_DB, true_peak_db, true_peak_env  # noqa: F401 (render.true_peak_db dışa açık)
@@ -85,9 +86,138 @@ def apply_blend(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: int, b
     _automate(yA, pA.out_start, sr, tm - P / 2, pA.out_end + 1.0 / sr, gains_A, bands)
 
 
-def apply_echo(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: int, bands: BandSplitter):
-    """A: son 4 vuruşta bası azalt, kesim anında kısa sönüm + geri beslemeli eko kuyruğu.
-    B: kısa (10 ms) açılışla tam seviyede girer. Dönüş: (kuyruk, başlangıç_zamanı)."""
+# --- kesip çıkış efektleri ---------------------------------------------------------------
+# Eko gecikmesi vuruş kesri olarak (Pioneer Beat FX'teki gibi tempodan hesaplanır). Geri besleme,
+# kuyruk her gecikmede aynı hızla sönsün diye vuruş başına -6 dB'ye sabitlenir: g = 0,5^d.
+# Tekrar sayısı kuyruğu ~8 vuruş tutar. Daha kısa gecikmede tekrarlar sıklaştığı için toplam kuyruk
+# enerjisi, 1 vuruşluk ekonunkine eşitlenir.
+EKO_GECIKMELERI = {"1": 1.0, "3/4": 0.75, "1/2": 0.5}
+KESME_KESIRLERI = {"yok": None, "1/2": 0.5, "1/4": 0.25}
+KUYRUKLAR = ("otomatik", "eko", "reverb", "eko+reverb")
+EKO_KUYRUK_VURUS = 8
+KESME_DOLULUK = 0.5      # kesme efektinde her dilimin açık kalan payı
+KESME_KENAR_S = 0.003    # açılma/kapanma rampası (tık sesi olmasın)
+REVERB_RT60 = 2.0        # s: 60 dB sönüm süresi
+REVERB_ONGECIKME = 0.012
+REVERB_DB = -6.0         # ıslak sinyal düzeyi (dürtü yanıtı birim enerjili)
+REVERB_HP_HZ = 300.0     # reverbe giden sinyalin altı kesilir: kuyruk basla çamurlaşmasın
+REVERB_GONDER_VURUS = 2  # kesimden önceki son 2 vuruş artan oranda reverbe gönderilir
+
+
+def fx_for(tr: Transition, opts: dict | None) -> dict:
+    """Bir geçişe uygulanacak efektler. opts: kuyruk, eko_gecikme (vuruş), kesme (vuruş ya da None),
+    ara (vuruş). Karışım geçişleri efektsizdir."""
+    if tr.kind == "karisim":
+        return {}
+    o = {"kuyruk": "otomatik", "eko_gecikme": 1.0, "kesme": None, "ara": 1}
+    o.update(opts or {})
+    kuyruk = o["kuyruk"]
+    if kuyruk == "otomatik":
+        kuyruk = "reverb" if tr.kind == "drop" else "eko"
+    fx = {"kuyruk": kuyruk}
+    if "eko" in kuyruk:
+        fx["eko_gecikme"] = float(o["eko_gecikme"])
+    if o["kesme"]:
+        fx["kesme"] = float(o["kesme"])
+    if tr.kind == "drop":
+        fx["ara"] = int(o["ara"])
+    return fx
+
+
+def echo_tail(src: np.ndarray, P: float, d: float, sr: int):
+    """src (son vuruş) için eko kuyruğu. Dönüş: (kuyruk, kaynak başına göre başlangıç, s).
+    d=1 için önceki sürümle aynıdır: 8 tekrar, 0,5 geri besleme, kuyruk kesim anında başlar."""
+    D = int(round(d * P * sr))
+    g = 0.5 ** d
+    reps = int(np.ceil(EKO_KUYRUK_VURUS / d))
+    e_ref = sum(0.25 ** r for r in range(1, EKO_KUYRUK_VURUS + 1))
+    e_d = sum(g ** (2 * r) for r in range(1, reps + 1))
+    norm = np.float32(np.sqrt(e_ref / e_d))
+    tail = np.zeros((src.shape[0], D * (reps - 1) + src.shape[1]), dtype=np.float32)
+    for r in range(1, reps + 1):
+        s = (r - 1) * D
+        tail[:, s:s + src.shape[1]] += src * np.float32(g ** r) * norm
+    return tail, D / sr
+
+
+def gate_gain(t: np.ndarray, out_beats: np.ndarray, frac: float) -> np.ndarray:
+    """Kesme efekti (Pioneer TRANS benzeri) kazancı: her vuruş frac'lık dilimlere bölünür; dilimin ilk
+    yarısı açık, ikincisi kapalı. Dilimler vuruş ızgarasına (out_beats) kilitlidir."""
+    idx = np.arange(len(out_beats), dtype=float)
+    pos = np.interp(t, out_beats, idx)
+    P = np.interp(pos, idx[:-1] + 0.5, np.diff(out_beats)) if len(out_beats) > 1 else np.full_like(t, 0.5)
+    seg_s = frac * P
+    x = np.mod(pos / frac, 1.0) * seg_s                  # dilim başından beri geçen süre (s)
+    g = np.clip(np.minimum(x / KESME_KENAR_S, (KESME_DOLULUK * seg_s - x) / KESME_KENAR_S), 0.0, 1.0)
+    return (0.5 - 0.5 * np.cos(np.pi * g)).astype(np.float32)
+
+
+def _apply_gate(y: np.ndarray, p: TrackPlan, ta: float, tb: float, frac: float, sr: int):
+    a = max(0, int(round((ta - p.out_start) * sr)))
+    b = min(y.shape[1], int(round((tb - p.out_start) * sr)))
+    if b <= a:
+        return
+    t = p.out_start + np.arange(a, b) / sr
+    y[:, a:b] *= gate_gain(t, p.out_beats, frac)
+
+
+_IR_CACHE: dict = {}
+
+
+def reverb_ir(sr: int, rt60: float = REVERB_RT60, pre: float = REVERB_ONGECIKME, seed: int = 11) -> np.ndarray:
+    """Stereo, birbirinden bağımsız iki kanallı sentetik dürtü yanıtı: üstel sönen gürültü
+    (genlik 10^-3'e rt60'ta iner = 60 dB), 7 kHz üstü yumuşak kısılmış, her kanal birim enerjili."""
+    key = (sr, rt60, pre, seed)
+    if key not in _IR_CACHE:
+        rng = np.random.default_rng(seed)
+        n = int(rt60 * 1.1 * sr)
+        t = np.arange(n) / sr
+        ir = rng.standard_normal((2, n)) * np.exp(-6.907755 * t / rt60)
+        ir = sosfilt(butter(2, 7000.0, btype="low", fs=sr, output="sos"), ir, axis=-1)
+        k = int(0.004 * sr)
+        ir[:, :k] *= np.linspace(0.0, 1.0, k)
+        ir = np.concatenate([np.zeros((2, int(pre * sr))), ir], axis=1)
+        ir /= np.sqrt((ir ** 2).sum(axis=1, keepdims=True))
+        _IR_CACHE[key] = ir.astype(np.float32)
+    return _IR_CACHE[key]
+
+
+def reverb_tail(seg: np.ndarray, sr: int) -> np.ndarray:
+    """seg'i artan gönderme oranıyla reverbe verir; ıslak sinyali döndürür (seg başından itibaren)."""
+    x = sosfilt(butter(2, REVERB_HP_HZ, btype="high", fs=sr, output="sos"), seg, axis=-1)
+    x = x * np.sin(0.5 * np.pi * np.linspace(0.0, 1.0, seg.shape[1]))
+    ir = reverb_ir(sr)
+    wet = np.vstack([oaconvolve(x[c], ir[c % 2]) for c in range(x.shape[0])])
+    return (wet * 10 ** (REVERB_DB / 20)).astype(np.float32)
+
+
+def _cut_tails(yA, pA: TrackPlan, tc: float, P: float, fx: dict, sr: int, bands: BandSplitter):
+    """Kesim anı tc'den önceki sesten efekt kuyrukları: [(kuyruk, çıkış zamanı)]."""
+    out = []
+    if "eko" in fx["kuyruk"]:
+        a = max(0, int(round((tc - P - pA.out_start) * sr)))
+        b = int(round((tc - pA.out_start) * sr))
+        src = yA[:, a:b].copy()
+        if src.shape[1] > 0:
+            low, _ = bands.split(src)
+            src = src - low                                   # eko bassız
+            src *= _ramp(np.arange(src.shape[1]) / sr, 0, 0.01, True)
+            tail, dt = echo_tail(src, P, fx["eko_gecikme"], sr)
+            out.append((tail, pA.out_start + a / sr + dt))
+    if "reverb" in fx["kuyruk"]:
+        a = max(0, int(round((tc - REVERB_GONDER_VURUS * P - pA.out_start) * sr)))
+        b = int(round((tc - pA.out_start) * sr))
+        if b > a:
+            out.append((reverb_tail(yA[:, a:b], sr), pA.out_start + a / sr))
+    return out
+
+
+def apply_echo(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: int, bands: BandSplitter,
+               fx: dict | None = None):
+    """Kesip çıkış. A: son 4 vuruşta bası azalt, (istenirse son ölçüde kesme efekti), kesim anında kısa
+    sönüm; kesimden önceki sesten eko ve/veya reverb kuyruğu. B: kısa (10 ms) açılışla tam seviyede
+    girer. Dönüş: [(kuyruk, başlangıç_zamanı)]."""
+    fx = fx or {"kuyruk": "eko", "eko_gecikme": 1.0}
     P = 60.0 / pA.t_end_bpm
     tc = tr.t0
 
@@ -97,28 +227,47 @@ def apply_echo(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: int, ba
         return gl * fade, fade, fade
 
     _automate(yA, pA.out_start, sr, tc - 4 * P, pA.out_end + 1.0 / sr, gains_A, bands)
-    # eko kaynağı: kesimden önceki son vuruş, bassız
-    a = int(round((tc - P - pA.out_start) * sr))
-    b = int(round((tc - pA.out_start) * sr))
-    a = max(0, a)
-    src = yA[:, a:b].copy()
-    if src.shape[1] > 0:
-        low, _ = bands.split(src)
-        src = src - low
-        src *= _ramp(np.arange(src.shape[1]) / sr, 0, 0.01, True)
-    D = int(round(P * sr))
-    reps, g = 8, 0.5
-    tail = np.zeros((2, D * reps + src.shape[1]), dtype=np.float32)
-    for r in range(1, reps + 1):
-        s = (r - 1) * D
-        tail[:, s:s + src.shape[1]] += src * (g ** r)
-    t_tail = tc
-    # B'nin açılışı
+    if fx.get("kesme"):
+        _apply_gate(yA, pA, tc - 4 * P, tc, fx["kesme"], sr)
+    tails = _cut_tails(yA, pA, tc, P, fx, sr, bands)
+
     def gains_B(t):
         f = _ramp(t, pB.out_start, pB.out_start + 0.01, True)
         return f, f, f
     _automate(yB, pB.out_start, sr, pB.out_start, pB.out_start + 0.011, gains_B, bands)
-    return tail, t_tail
+    return tails
+
+
+def apply_drop(yA, pA: TrackPlan, yB, pB: TrackPlan, tr: Transition, sr: int, bands: BandSplitter,
+               fx: dict):
+    """Ara bırakıp drop'a geçiş. A, drop anından (tr.t0) fx['ara'] vuruş önce kesilir (istenirse son
+    ölçüsünde kesme efekti); aradaki boşluğu yalnızca efekt kuyruğu doldurur ve kuyruk drop'tan sonra
+    bir vuruşta söner. B'nin drop öncesi (ön sarma) sesi susturulur; B drop vuruşunda tam seviyede girer.
+    Dönüş: [(kuyruk, başlangıç_zamanı)]."""
+    P = 60.0 / pA.t_end_bpm
+    tb = tr.t0
+    tc = tb - fx.get("ara", 1) * P
+
+    def gains_A(t):
+        f = _ramp(t, tc - 0.005, tc, False)
+        return f, f, f
+
+    _automate(yA, pA.out_start, sr, tc - 0.006, pA.out_end + 1.0 / sr, gains_A, bands)
+    if fx.get("kesme"):
+        _apply_gate(yA, pA, tc - 4 * P, tc, fx["kesme"], sr)
+    tails = []
+    for tail, t0 in _cut_tails(yA, pA, tc, P, fx, sr, bands):
+        t = t0 + np.arange(tail.shape[1]) / sr
+        tail *= _ramp(t, tb, tb + P, False)
+        end = int(np.searchsorted(t, tb + P)) + 1
+        tails.append((tail[:, :end], t0))
+    tB = pB.out_time(pB.i0)
+
+    def gains_B(t):
+        f = _ramp(t, tB - 0.008, tB - 0.003, True)
+        return f, f, f
+    _automate(yB, pB.out_start, sr, pB.out_start, tB, gains_B, bands)
+    return tails
 
 
 def limiter(x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: float = 5.0,
@@ -311,9 +460,11 @@ def _stretch_one(p: TrackPlan, sr: int, method: str, target_lufs: float) -> np.n
 
 
 def render_mix(plans: list[TrackPlan], trans: list[Transition], sr: int, method: str,
-               target_lufs: float = -14.0, ceiling_db: float = -1.0, log=print, workers: int | None = None):
+               target_lufs: float = -14.0, ceiling_db: float = -1.0, log=print, workers: int | None = None,
+               fx: dict | None = None):
     """Parçaları sırayla miksler. Esnetme, en fazla `workers` parça ileride olacak
-    biçimde paralel yürür (bellekte aynı anda ~workers+1 parça bulunur)."""
+    biçimde paralel yürür (bellekte aynı anda ~workers+1 parça bulunur).
+    fx: kesip çıkış ve drop geçişlerinin efekt ayarları (bkz. fx_for)."""
     import os
     from concurrent.futures import ThreadPoolExecutor
 
@@ -339,7 +490,8 @@ def render_mix(plans: list[TrackPlan], trans: list[Transition], sr: int, method:
             if k > 0:
                 tr = trans[k - 1]
                 pA = plans[k - 1]
-                tail = None
+                tails = []
+                tr.fx = fx_for(tr, fx)
                 if tr.kind == "karisim":
                     lag = measure_alignment(prev_y, pA, yk, p, tr, sr)
                     fix = alignment_fix_ms(lag, tr.tempo)
@@ -349,10 +501,12 @@ def render_mix(plans: list[TrackPlan], trans: list[Transition], sr: int, method:
                         lag = measure_alignment(prev_y, pA, yk, p, tr, sr)
                     tr.lag_ms = lag
                     apply_blend(prev_y, pA, yk, p, tr, sr, bands)
+                elif tr.kind == "drop":
+                    tails = apply_drop(prev_y, pA, yk, p, tr, sr, bands, tr.fx)
                 else:
-                    tail, t_tail = apply_echo(prev_y, pA, yk, p, tr, sr, bands)
+                    tails = apply_echo(prev_y, pA, yk, p, tr, sr, bands, tr.fx)
                 end_used = _add(mix, prev_y, pA.out_start, sr, end_used)
-                if tail is not None:
+                for tail, t_tail in tails:
                     end_used = _add(mix, tail, t_tail, sr, end_used)
             prev_y = yk
     if prev_y is not None:

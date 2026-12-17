@@ -136,10 +136,13 @@ def cmd_miksle(args):
     for k, t in enumerate(tracks):
         print(f"  {k + 1:>2}. {t['bpm']:6.1f} BPM  {t['camelot']:>3}  E{energies[k]:4.1f}  {t['title']}")
     max_play = args.maks_sure * 60 if args.maks_sure else None
-    plans, trans = planner.plan_mix(tracks, overlap=args.gecis, max_adj=args.maks_tempo, max_play_s=max_play)
+    plans, trans = planner.plan_mix(tracks, overlap=args.gecis, max_adj=args.maks_tempo, max_play_s=max_play,
+                                    gecis_turu=args.gecis_turu)
+    fx = {"kuyruk": args.kuyruk, "eko_gecikme": render.EKO_GECIKMELERI[args.eko_gecikme],
+          "kesme": render.KESME_KESIRLERI[args.kesme], "ara": args.ara}
     print("\nMiks oluşturuluyor…")
     mix, stats = render.render_mix(plans, trans, args.sr, method, target_lufs=args.hedef_lufs,
-                                   ceiling_db=args.tavan)
+                                   ceiling_db=args.tavan, fx=fx)
     duration = mix.shape[1] / args.sr
     wav = out_dir / "mix.wav"
     audio_io.write_wav(wav, mix, args.sr)
@@ -178,7 +181,9 @@ def cmd_miksle(args):
     settings = {"method": method, "target_lufs": args.hedef_lufs, "ceiling_db": args.tavan,
                 "overlap_beats": args.gecis, "max_adj": args.maks_tempo, "order": args.sira,
                 "energy_curve": args.enerji, "sr": args.sr, "formats": args.bicim,
-                "opus_kbps": args.opus_kbps if "opus" in args.bicim else None, "version": __version__}
+                "opus_kbps": args.opus_kbps if "opus" in args.bicim else None, "version": __version__,
+                "transition_type": args.gecis_turu, "tail": args.kuyruk, "echo_delay": args.eko_gecikme,
+                "gate": args.kesme, "gap_beats": args.ara}
     text = report.write_reports(out_dir, mix_name, plans, trans, energies, duration, settings, stats)
     print("\n" + text)
     if errs:
@@ -213,6 +218,19 @@ def build_parser():
                     help="otomatik: uyuma göre sırala; verilen: dosya/liste sırası")
     pm.add_argument("--gecis", type=int, default=64, choices=[16, 32, 48, 64, 96, 128],
                     help="geçiş uzunluğu, vuruş (varsayılan 64 = 16 ölçü)")
+    pm.add_argument("--gecis-turu", choices=list(planner.GECIS_TURLERI), default="otomatik",
+                    help="otomatik: uzun bas takaslı karışım, tempo/yer yoksa eko çıkışı; "
+                         "drop: gelen parça drop'undan girer, çıkan parça drop'undan (yoksa son cümlesinden) "
+                         "hemen önce kesilir (drop bulunamazsa otomatik); eko: her geçiş kesip efektle çıkış")
+    pm.add_argument("--kuyruk", choices=list(render.KUYRUKLAR), default="otomatik",
+                    help="kesip çıkışta boşluğu dolduran efekt (otomatik: eko çıkışında eko, drop geçişinde reverb)")
+    pm.add_argument("--eko-gecikme", choices=list(render.EKO_GECIKMELERI), default="1",
+                    help="eko gecikmesi, vuruş: 1, 3/4 (tekrarlar vuruş aralarına düşer) ya da 1/2 (varsayılan 1)")
+    pm.add_argument("--kesme", choices=list(render.KESME_KESIRLERI), default="yok",
+                    help="kesmeden önceki son ölçüde ritmik kesme efekti: her 1/2 ya da 1/4 vuruşta ses "
+                         "kapanıp açılır (varsayılan yok)")
+    pm.add_argument("--ara", type=int, choices=[1, 2, 4], default=1,
+                    help="drop geçişinde boşluk, vuruş (1 = bir vuruş, 4 = bir ölçü; varsayılan 1)")
     pm.add_argument("--maks-tempo", type=float, default=0.08,
                     help="bir parçanın temposu en çok bu oranda değişir (varsayılan 0.08 = %%8)")
     pm.add_argument("--maks-sure", type=float, default=None,

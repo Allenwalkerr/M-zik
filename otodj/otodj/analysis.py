@@ -11,7 +11,7 @@ import numpy as np
 
 from . import audio_io, camelot
 
-ANALYSIS_VERSION = 8
+ANALYSIS_VERSION = 9
 SR_A = 22050          # analiz örnekleme hızı
 HOP = 256             # vuruş takibi için (11.6 ms)
 HOP_FINE = 32         # faz inceltme için (1.45 ms)
@@ -723,6 +723,7 @@ def analyze_signal(y: np.ndarray, sr: int, bpm_range=(80.0, 160.0)) -> dict:
         "camelot": camelot.camelot_code(pc, mode),
         "key_conf": round(float(conf), 3),
         "beat_rms_db": [round(float(x), 2) for x in rms_db],
+        "beat_low_db": [round(float(x), 2) for x in low_db],
         "beat_chroma": [[round(float(v), 4) for v in row] for row in cn],
         "feat": {
             "onset_rate": onset_rate,
